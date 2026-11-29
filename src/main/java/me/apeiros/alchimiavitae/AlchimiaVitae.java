@@ -16,6 +16,7 @@ public class AlchimiaVitae extends JavaPlugin implements SlimefunAddon {
     public void onEnable() {
         // Set instance
         instance = this;
+        getLogger().info("A little alchemy, a little magic! | Original AlchimiaVitae by Apeiros-46B | Maintained by wickidcow");
 
         // Save default config
         saveDefaultConfig();
