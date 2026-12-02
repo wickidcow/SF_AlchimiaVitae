@@ -16,7 +16,7 @@ public class AlchimiaVitae extends JavaPlugin implements SlimefunAddon {
     public void onEnable() {
         // Set instance
         instance = this;
-        getLogger().info("✦ ⚗ Loading AlchimiaVitae... ✦ | Original AlchimiaVitae by Apeiros-46B | Maintained by wickidcow");
+        getLogger().info("✦ ⚗ Loading AlchimiaVitae... ✦ | Original AlchimiaVitae by Apeiros-46B | Maintained by wickidcow | Support: " + getBugTrackerURL());
 
         // Save default config
         saveDefaultConfig();
@@ -42,7 +42,7 @@ public class AlchimiaVitae extends JavaPlugin implements SlimefunAddon {
 
     @Override
     public String getBugTrackerURL() {
-        return "https://github.com/Apeiros-46B/AlchimiaVitae/issues";
+        return "https://github.com/wickidcow/SF_AlchimiaVitae/issues";
     }
 
 }
