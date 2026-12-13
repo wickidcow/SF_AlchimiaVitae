@@ -1,9 +1,7 @@
 package me.apeiros.alchimiavitae.setup.items.crafters;
 
-import java.util.Arrays;
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -106,8 +104,16 @@ abstract class AbstractCrafter<T> extends SlimefunItem {
         SlimefunItemStack stack = (SlimefunItemStack) output;
         int amount = stack.getAmount();
 
-        // Add the recipe to the map
+        // Add the recipe to the Divine Altar's internal recipe map.
         this.newRecipe(output, input);
+
+        // Core Slimefun (or another addon's) items already have a canonical ID.
+        // Never register an AV_ alias for them: doing so makes the guide and
+        // /sf give offer a different item identity from the altar's real output.
+        // The altar must deliver the registered item's original stack.
+        if (!stack.getItemId().startsWith("AV_")) {
+            return;
+        }
 
         // If ItemGroup is null, don't register the item
         if (ig == null)
@@ -270,34 +276,84 @@ abstract class AbstractCrafter<T> extends SlimefunItem {
 
 // {{{ RecipeMap class
 /**
- * Class to hold a map of {@link ItemStack} arrays
- * (recipes) to values for {@link AbstractCrafter} recipes
+ * Exact, slot-by-slot recipes. Compare the registered Slimefun identity rather
+ * than the display lore/model, so repaired/older stacks of the *same* item ID
+ * still work. A legacy AV_ alias is never interchangeable with a core item.
  */
 class RecipeMap<T> {
 
-    private final Map<Integer, T> baseMap = new HashMap<>();
+    private final List<RecipeEntry<T>> entries = new ArrayList<>();
 
-    /**
-     * Put a recipe into the map
-     *
-     * @param output Crafting output
-     * @param input Recipe used to craft the output
-     */
     public void put(@Nonnull T output, @Nonnull ItemStack... input) {
-        baseMap.put(Arrays.hashCode(input), output);
+        if (input.length != 9 && input.length != 8) {
+            throw new IllegalArgumentException("Expected 8 or 9 crafting slots");
+        }
+
+        for (ItemStack expected : input) {
+            // Current custom crafters consume exactly one ingredient per slot.
+            if (expected != null && expected.getAmount() != 1) {
+                throw new IllegalArgumentException("Custom crafter recipes require one item per occupied slot");
+            }
+        }
+
+        entries.add(new RecipeEntry<>(input.clone(), output));
     }
 
-    /**
-     * Get a recipe from the map
-     *
-     * @param input Recipe used to craft the output
-     *
-     * @return Crafting output
-     */
     @Nullable
     public T get(ItemStack... input) {
-        return baseMap.get(Arrays.hashCode(input));
+        for (RecipeEntry<T> entry : entries) {
+            if (matches(entry.ingredients, input)) {
+                return entry.output;
+            }
+        }
+        return null;
     }
 
+    private boolean matches(ItemStack[] expected, ItemStack[] actual) {
+        if (expected.length != actual.length) {
+            return false;
+        }
+
+        for (int i = 0; i < expected.length; i++) {
+            ItemStack ingredient = expected[i];
+            ItemStack supplied = actual[i];
+
+            if (ingredient == null || ingredient.getType().isAir()) {
+                if (supplied != null && !supplied.getType().isAir()) {
+                    return false;
+                }
+                continue;
+            }
+
+            if (supplied == null || supplied.getType() != ingredient.getType() || supplied.getAmount() < 1) {
+                return false;
+            }
+
+            if (ingredient instanceof SlimefunItemStack required) {
+                SlimefunItem registered = SlimefunItem.getByItem(supplied);
+                if (registered == null || !required.getItemId().equals(registered.getId())) {
+                    return false;
+                }
+            } else {
+                // Plain vanilla/custom ingredients may not be replaced by
+                // unrelated Slimefun items sharing the underlying material.
+                if (SlimefunItem.getByItem(supplied) != null || !ingredient.isSimilar(supplied)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static final class RecipeEntry<T> {
+        private final ItemStack[] ingredients;
+        private final T output;
+
+        private RecipeEntry(ItemStack[] ingredients, T output) {
+            this.ingredients = ingredients;
+            this.output = output;
+        }
+    }
 }
 // }}}
