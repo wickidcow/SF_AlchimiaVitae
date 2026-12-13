@@ -7,10 +7,15 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.configuration.Configuration;
+import java.util.ArrayList;
+import java.util.List;
+import javax.annotation.Nonnull;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitRunnable;
 
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.attributes.RecipeDisplayItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
 import io.github.thebusybiscuit.slimefun4.implementation.SlimefunItems;
@@ -18,12 +23,15 @@ import io.github.thebusybiscuit.slimefun4.implementation.SlimefunItems;
 import me.apeiros.alchimiavitae.AlchimiaUtils;
 import me.apeiros.alchimiavitae.AlchimiaVitae;
 import me.apeiros.alchimiavitae.setup.AlchimiaItems;
+import me.apeiros.alchimiavitae.util.CustomItemStack;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 
 /**
  * Divine Altar
  */
-public class DivineAltar extends AbstractCrafter<SlimefunItemStack> {
+public class DivineAltar extends AbstractCrafter<SlimefunItemStack> implements RecipeDisplayItem {
+
+    private final List<ItemStack> displayRecipes = new ArrayList<>();
 
     public DivineAltar(ItemGroup ig) {
         super(ig, AlchimiaItems.DIVINE_ALTAR, RecipeType.ANCIENT_ALTAR, new ItemStack[] {
@@ -64,7 +72,7 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> {
 
         // {{{ Reinforced Alloy Ingot
         if (reinforcedTransmutation) {
-            this.newRecipe(ig, rt,
+            this.registerTransmutation(ig, rt,
                 // Out
                 new SlimefunItemStack(SlimefunItems.REINFORCED_ALLOY_INGOT, 2),
 
@@ -78,7 +86,7 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> {
 
         // {{{ Hardened Metal
         if (hardenedTransmutation) {
-            this.newRecipe(ig, rt,
+            this.registerTransmutation(ig, rt,
                 new SlimefunItemStack(SlimefunItems.HARDENED_METAL_INGOT, 2),
 
                 null, SlimefunItems.STEEL_INGOT, null,
@@ -90,7 +98,7 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> {
 
         // {{{ Steel Ingot
         if (steelTransmutation) {
-            this.newRecipe(ig, rt,
+            this.registerTransmutation(ig, rt,
                 new SlimefunItemStack(SlimefunItems.STEEL_INGOT, 8),
 
                 null, new ItemStack(Material.IRON_BLOCK), null,
@@ -102,7 +110,7 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> {
 
         // {{{ Damascus Steel Ingot
         if (damascusTransmutation) {
-            this.newRecipe(ig, rt,
+            this.registerTransmutation(ig, rt,
                 new SlimefunItemStack(SlimefunItems.DAMASCUS_STEEL_INGOT, 8),
 
                 null, new ItemStack(Material.IRON_BLOCK), null,
@@ -114,7 +122,7 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> {
 
         // {{{ Compressed Carbon
         if (compressedCarbonTransmutation) {
-            this.newRecipe(ig, rt,
+            this.registerTransmutation(ig, rt,
                 SlimefunItems.COMPRESSED_CARBON,
 
                 new ItemStack(Material.COAL), new ItemStack(Material.COOKED_BEEF), new ItemStack(Material.COAL),
@@ -126,9 +134,59 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> {
     }
     // }}}
 
+    /**
+     * Present recipes in the Divine Altar guide without creating duplicate
+     * Slimefun item registrations for its canonical outputs.
+     */
+    private void registerTransmutation(ItemGroup group, RecipeType type, SlimefunItemStack output, ItemStack... input) {
+        if (input.length != 9) {
+            throw new IllegalArgumentException("Divine Altar recipes require a 3x3 grid");
+        }
+
+        super.newRecipe(group, type, output, input);
+        displayRecipes.add(new CustomItemStack(Material.KNOWLEDGE_BOOK,
+                "&6Divine Altar: " + output.getItemId().replace('_', ' '),
+                "&7Place in the 3x3 grid:",
+                "&7Top: " + rowDescription(input, 0),
+                "&7Middle: " + rowDescription(input, 3),
+                "&7Bottom: " + rowDescription(input, 6),
+                "&8Guide display only"));
+        displayRecipes.add(output.clone());
+    }
+
+    private static String rowDescription(ItemStack[] input, int start) {
+        return describe(input[start]) + " | "
+                + describe(input[start + 1]) + " | "
+                + describe(input[start + 2]);
+    }
+
+    private static String describe(ItemStack ingredient) {
+        if (ingredient == null || ingredient.getType().isAir()) {
+            return "-";
+        }
+
+        if (ingredient instanceof SlimefunItemStack slimefun) {
+            return slimefun.getItemId().replace('_', ' ');
+        }
+
+        return ingredient.getType().name().replace('_', ' ');
+    }
+
+    @Nonnull
+    @Override
+    public List<ItemStack> getDisplayRecipes() {
+        return List.copyOf(displayRecipes);
+    }
+
     // {{{ Finish crafting
     @Override
     protected void finish(World w, Location l, BlockMenu menu, SlimefunItemStack item) {
+        // A core item's registered crafting template is the canonical
+        // metadata source (identity, texture, model and lore).
+        SlimefunItem canonical = SlimefunItem.getById(item.getItemId());
+        ItemStack result = canonical != null ? canonical.getRecipeOutput() : item.clone();
+        result.setAmount(item.getAmount());
+
         // Schedule task
         new BukkitRunnable() {
             private int layer = 4;
@@ -155,7 +213,7 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> {
                     this.cancel();
 
                     // Output the item
-                    ItemStack newItem = item.clone();
+                    ItemStack newItem = result.clone();
 
                     if (menu.fits(newItem, OUT_SLOTS)) {
                         menu.pushItem(newItem, OUT_SLOTS);
