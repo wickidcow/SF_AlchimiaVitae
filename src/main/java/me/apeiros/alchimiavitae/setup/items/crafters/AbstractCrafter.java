@@ -106,8 +106,16 @@ abstract class AbstractCrafter<T> extends SlimefunItem {
         SlimefunItemStack stack = (SlimefunItemStack) output;
         int amount = stack.getAmount();
 
-        // Add the recipe to the map
+        // Add the recipe to the Divine Altar's internal recipe map.
         this.newRecipe(output, input);
+
+        // Core Slimefun (or another addon's) items already have a canonical ID.
+        // Never register an AV_ alias for them: doing so makes the guide and
+        // /sf give offer a different item identity from the altar's real output.
+        // The altar must deliver the registered item's original stack.
+        if (!stack.getItemId().startsWith("AV_")) {
+            return;
+        }
 
         // If ItemGroup is null, don't register the item
         if (ig == null)
