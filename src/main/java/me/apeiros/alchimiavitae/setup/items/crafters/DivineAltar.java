@@ -215,12 +215,7 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> implements R
                     // Output the item
                     ItemStack newItem = result.clone();
 
-                    if (menu.fits(newItem, OUT_SLOTS)) {
-                        menu.pushItem(newItem, OUT_SLOTS);
-                    } else {
-                        // Drop if it doesn't fit
-                        w.dropItemNaturally(l.add(0, 0.5, 0), newItem);
-                    }
+                    deliverCraftOutput(w, l, menu, newItem);
 
                     // Post-craft
                     w.strikeLightningEffect(l.add(0, 0.5, 0));

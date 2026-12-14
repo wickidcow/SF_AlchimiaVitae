@@ -79,12 +79,7 @@ public class CosmicCauldron extends AbstractCrafter<SlimefunItemStack> {
                     // Output the item
                     ItemStack newItem = item.clone();
 
-                    if (menu.fits(newItem, OUT_SLOTS)) {
-                        menu.pushItem(newItem, OUT_SLOTS);
-                    } else {
-                        // Drop if it doesn't fit
-                        w.dropItemNaturally(l.add(0, 0.5, 0), newItem);
-                    }
+                    deliverCraftOutput(w, l, menu, newItem);
 
                     // Post-craft
                     w.playSound(l, Sound.ITEM_BOTTLE_FILL, 1, 1);

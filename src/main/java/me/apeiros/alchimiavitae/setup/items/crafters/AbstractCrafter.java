@@ -187,6 +187,27 @@ abstract class AbstractCrafter<T> extends SlimefunItem {
     }
     // }}}
 
+    /**
+     * Finish a delayed craft without discarding the uninserted remainder.
+     *
+     * fits() is a preview (MENU_FIT); pushItem() uses the actual MENU_INSERT
+     * policy and can return a partial or complete remainder. Never assume
+     * that a successful preview means the entire result was inserted.
+     * A failed insertion must retain its normal exception/recovery behavior.
+     */
+    protected final void deliverCraftOutput(
+            @Nonnull World world, @Nonnull Location location, @Nonnull BlockMenu menu, @Nonnull ItemStack output) {
+        if (!menu.fits(output, OUT_SLOTS)) {
+            world.dropItemNaturally(location.clone().add(0, 0.5, 0), output);
+            return;
+        }
+
+        ItemStack remainder = menu.pushItem(output, OUT_SLOTS);
+        if (remainder != null && !remainder.getType().isAir() && remainder.getAmount() > 0) {
+            world.dropItemNaturally(location.clone().add(0, 0.5, 0), remainder);
+        }
+    }
+
     // {{{ Craft
     protected void craft(@Nonnull Block b, @Nonnull BlockMenu menu, @Nonnull Player p) {
         // Get expected output

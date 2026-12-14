@@ -278,6 +278,13 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
             return;
         }
 
+        // The completion captures the entire tool stack but consumes only one
+        // physical item. Refuse stacked tools before changing their metadata.
+        if (tool.getAmount() != 1) {
+            p.sendMessage(AlchimiaUtils.format("<red>Place exactly one item to infuse!"));
+            return;
+        }
+
         ItemMeta meta = tool.getItemMeta();
         if (meta == null) {
             p.sendMessage(AlchimiaUtils.format("<red>There is nothing to infuse!"));
@@ -319,7 +326,10 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
 
         // Set lore and meta
         meta.lore(lore);
-        tool.setItemMeta(meta);
+        if (!tool.setItemMeta(meta)) {
+            p.sendMessage(AlchimiaUtils.format("<red>Could not apply the infusion to this item!"));
+            return;
+        }
         // }}}
 
         // Finish crafting
@@ -380,12 +390,7 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
                     this.cancel();
 
                     // Output the item
-                    if (menu.fits(tool, OUT_SLOTS)) {
-                        menu.pushItem(tool, OUT_SLOTS);
-                    } else {
-                        // Drop if it doesn't fit
-                        w.dropItemNaturally(l.add(0, 0.5, 0), tool);
-                    }
+                    deliverCraftOutput(w, l, menu, tool);
 
                     // Post-craft
                     w.strikeLightningEffect(l.add(0, 0.5, 0));
@@ -560,6 +565,14 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
 
         // {{{ Check and apply infusions
         public boolean has(@Nonnull PersistentDataContainer pdc) {
+            if (this == ANY) {
+                // ANY is a sentinel. Inspect actual infusion keys independent
+                // of their stored primitive type, including malformed records.
+                for (Infusion value : values()) {
+                    if (value != ANY && pdc.has(value.key())) return true;
+                }
+                return false;
+            }
             if (this == TOTEM_BATTERY) {
                 if (pdc.has(this.key(), PersistentDataType.INTEGER)) return true;
             } else {
