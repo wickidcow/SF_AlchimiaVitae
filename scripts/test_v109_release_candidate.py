@@ -22,7 +22,7 @@ def compatible(gradle: str, pom: str, workflow: str, plugin: str) -> bool:
         and "mvn -B org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file" in workflow
         and "mvn -B install:install-file" not in workflow
         and plugin.count("version: " + "$" + "{version}") == 1
-        and "refs/heads/master" in workflow
+        and "if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))" in workflow
         and "CHECKOUT_SHA" in workflow and "MASTER_SHA" in workflow
         and "if gh release view" in workflow
         and "gh release create" in workflow and "gh release download" in workflow
