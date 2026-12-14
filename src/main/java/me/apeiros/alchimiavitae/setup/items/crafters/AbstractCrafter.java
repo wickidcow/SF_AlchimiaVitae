@@ -2,10 +2,15 @@ package me.apeiros.alchimiavitae.setup.items.crafters;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.logging.Level;
+
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
@@ -106,6 +111,19 @@ abstract class AbstractCrafter<T> extends SlimefunItem {
         }
     }
 
+    /**
+     * Use the world region that owns this altar for visual-only effects.
+     * The output has already been settled in the preceding craft callback.
+     * Scheduling failure during shutdown cannot cause a second output.
+     */
+    protected final void scheduleCosmeticEffects(Location anchor, Consumer<ScheduledTask> effect) {
+        try {
+            Bukkit.getRegionScheduler().runAtFixedRate(AlchimiaVitae.i(), anchor.clone(), effect, 1L, 30L);
+        } catch (RuntimeException failure) {
+            AlchimiaVitae.i().getLogger().log(Level.WARNING,
+                    "AlchimiaVitae skipped visual-only altar effects after delivering the crafted output", failure);
+        }
+    }
     // {{{ Our own implemented methods
     /**
      * Add a new recipe

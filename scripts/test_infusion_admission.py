@@ -44,7 +44,7 @@ def admission_is_safe(source: str) -> bool:
         check_owner = finish.index("originalSnapshot.equals(ingredient)")
         check_recipe = finish.index("this.recipes.get(currentRecipe) != infusion")
         consume = finish.index("menu.consumeItem(slot, 1)")
-        schedule = finish.index("new BukkitRunnable()")
+        schedule = finish.index("scheduleCosmeticEffects(l, task ->")
         if not prep_start < prep < check_owner < check_recipe < consume < schedule:
             return False
         if "for (int slot : IN_SLOTS)" not in finish[:schedule]:

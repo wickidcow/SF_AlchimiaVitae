@@ -7,7 +7,6 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
@@ -56,29 +55,26 @@ public class CosmicCauldron extends AbstractCrafter<SlimefunItemStack> {
 
         // Schedule cosmetic effects only; there is no pending craft output.
         // Schedule task
-        new BukkitRunnable() {
-            private int layer = 4;
-
-            @Override
-            public void run() {
-                if (layer == 4) {
+        final int[] layer = {4};
+        scheduleCosmeticEffects(l, task -> {
+                if (layer[0] == 4) {
                     // Pre-craft
                     w.playSound(l, Sound.ENTITY_ILLUSIONER_PREPARE_BLINDNESS, 1, 1);
                     w.spawnParticle(Particle.WITCH, l, 2, 1, 1, 1);
 
                     // Decrease layer
-                    layer--;
-                } else if (layer > 0) {
+                    layer[0]--;
+                } else if (layer[0] > 0) {
                     // Pre-craft
                     w.playSound(l, Sound.BLOCK_BREWING_STAND_BREW, 1, 1);
                     w.playSound(l, Sound.ITEM_LODESTONE_COMPASS_LOCK, 1, 1);
                     w.spawnParticle(Particle.ENCHANTED_HIT, l, 200, 1, 1, 1);
 
                     // Decrease layer
-                    layer--;
+                    layer[0]--;
                 } else {
                     // Visual completion is one-shot; output was already delivered.
-                    this.cancel();
+                    task.cancel();
 
                     // Post-craft
                     w.playSound(l, Sound.ITEM_BOTTLE_FILL, 1, 1);
@@ -90,8 +86,7 @@ public class CosmicCauldron extends AbstractCrafter<SlimefunItemStack> {
                     w.spawnParticle(Particle.END_ROD, l, 200, 0.1, 4, 0.1);
 
                 }
-            }
-        }.runTaskTimer(AlchimiaVitae.i(), 0, 30);
+        });
     }
     // }}}
 

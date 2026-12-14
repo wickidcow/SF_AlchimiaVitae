@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.annotation.Nonnull;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
@@ -192,40 +191,36 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> implements R
 
         // Schedule cosmetic effects only; there is no pending craft output.
         // Schedule task
-        new BukkitRunnable() {
-            private int layer = 4;
-
-            @Override
-            public void run() {
-                if (layer == 4) {
+        final int[] layer = {4};
+        scheduleCosmeticEffects(l, task -> {
+                if (layer[0] == 4) {
                     // Pre-craft
                     w.playSound(l, Sound.ENTITY_ILLUSIONER_PREPARE_MIRROR, 1, 1);
                     w.playSound(l, Sound.ITEM_LODESTONE_COMPASS_LOCK, 1.5F, 1);
 
                     // Decrease layer
-                    layer--;
-                } else if (layer > 0) {
+                    layer[0]--;
+                } else if (layer[0] > 0) {
                     // Pre-craft
                     w.playSound(l, Sound.ENTITY_ILLUSIONER_MIRROR_MOVE, 1, 1);
                     w.playSound(l, Sound.ITEM_LODESTONE_COMPASS_LOCK, 1.5F, 1);
                     w.spawnParticle(Particle.FLASH, l, 2, 0.1, 0.1, 0.1, Color.WHITE);
 
                     // Decrease layer
-                    layer--;
+                    layer[0]--;
                 } else {
                     // Visual completion is one-shot; output was already delivered.
-                    this.cancel();
+                    task.cancel();
 
                     // Post-craft
-                    w.strikeLightningEffect(l.add(0, 0.5, 0));
+                    w.strikeLightningEffect(l.clone().add(0, 0.5, 0));
                     w.playSound(l, Sound.ITEM_TRIDENT_THUNDER, 1, 1);
                     w.playSound(l, Sound.ENTITY_ILLUSIONER_MIRROR_MOVE, 1, 1);
                     w.spawnParticle(Particle.FLASH, l, 5, 0.1, 0.1, 0.1, Color.WHITE);
                     w.spawnParticle(Particle.REVERSE_PORTAL, l, 300, 2, 2, 2);
 
                 }
-            }
-        }.runTaskTimer(AlchimiaVitae.i(), 0, 30);
+        });
     }
     // }}}
 

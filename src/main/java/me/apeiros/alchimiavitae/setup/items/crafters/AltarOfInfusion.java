@@ -21,7 +21,6 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
@@ -390,20 +389,17 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
 
         // Schedule cosmetic effects only; there is no pending craft output.
         // Schedule task
-        new BukkitRunnable() {
-            private int layer = 3;
-
-            @Override
-            public void run() {
-                if (layer == 3) {
+        final int[] layer = {3};
+        scheduleCosmeticEffects(l, task -> {
+                if (layer[0] == 3) {
                     // Pre-craft
                     w.playSound(l, Sound.ENTITY_ILLUSIONER_PREPARE_MIRROR, 1, 1);
                     w.playSound(l, Sound.BLOCK_BEACON_POWER_SELECT, 1.5F, 1);
                     w.spawnParticle(Particle.FLASH, l, 2, 0.1, 0.1, 0.1, Color.WHITE);
 
                     // Decrease layer
-                    layer--;
-                } else if (layer == 2) {
+                    layer[0]--;
+                } else if (layer[0] == 2) {
                     // Pre-craft
                     w.playSound(l, Sound.ENTITY_ILLUSIONER_CAST_SPELL, 1, 1);
                     w.playSound(l, Sound.BLOCK_CONDUIT_ATTACK_TARGET, 0.5F, 1);
@@ -414,8 +410,8 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
                     w.spawnParticle(Particle.FLASH, l, 2, 0.1, 0.1, 0.1, Color.WHITE);
 
                     // Decrease layer
-                    layer--;
-                } else if (layer == 1) {
+                    layer[0]--;
+                } else if (layer[0] == 1) {
                     // Pre-craft
                     w.playSound(l, Sound.ENTITY_ILLUSIONER_MIRROR_MOVE, 1, 1);
                     w.playSound(l, Sound.BLOCK_CONDUIT_ATTACK_TARGET, 1.5F, 1);
@@ -425,13 +421,13 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
                     w.spawnParticle(Particle.FLASH, l, 2, 0.1, 0.1, 0.1, Color.WHITE);
 
                     // Decrease layer
-                    layer--;
+                    layer[0]--;
                 } else {
                     // Visual completion is one-shot; output was already delivered.
-                    this.cancel();
+                    task.cancel();
 
                     // Post-craft
-                    w.strikeLightningEffect(l.add(0, 0.5, 0));
+                    w.strikeLightningEffect(l.clone().add(0, 0.5, 0));
                     w.playSound(l, Sound.ITEM_TRIDENT_THUNDER, 0.5F, 1);
                     w.playSound(l, Sound.ENTITY_ILLUSIONER_MIRROR_MOVE, 1, 1);
                     w.playSound(l, Sound.BLOCK_BEACON_ACTIVATE, 1, 1);
@@ -440,8 +436,7 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
                     w.spawnParticle(Particle.PORTAL, l, 300, 2, 2, 2);
 
                 }
-            }
-        }.runTaskTimer(AlchimiaVitae.i(), 0, 30);
+        });
     }
     // }}}
 
