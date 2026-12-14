@@ -59,25 +59,18 @@ jobs:
             src/main/java/me/apeiros/alchimiavitae/setup/items/crafters/AltarOfInfusion.java
           test "$(git -C .deps/Slimefun-Legacy rev-parse HEAD)" = "$CORE_HEAD"
           git diff --check "$AV_SOURCE_HEAD" HEAD
-      - name: Retrieve the exact prior green development JAR (no rebuild or substitution)
+      - name: Retrieve the exact prior green development JAR as raw bytes
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p .native/av
-          gh run download 49196212229 --repo wickidcow/SF_AlchimiaVitae \
-            --name SF_AlchimiaVitae1.0.8.jar --dir .native/av
-          # Raw upload-artifact v7 may retain the original dist/ prefix.
-          # Select exactly one canonical basename, never an arbitrary JAR.
-          find .native/av -maxdepth 4 -type f -print
-          mapfile -t CANDIDATES < <(find .native/av -maxdepth 4 -type f \
-            -name 'SF_AlchimiaVitae1.0.8.jar' | sort)
-          test "${#CANDIDATES[@]}" = 1 || {
-            echo "Missing or ambiguous canonical AV artifact path" >&2
-            exit 1
-          }
-          JAR="${CANDIDATES[0]}"
+          # gh run download expands the raw Java ZIP as an artifact archive.
+          # The REST download endpoint returns the original pinned JAR bytes.
+          JAR=.native/av/SF_AlchimiaVitae1.0.8.jar
+          gh api --method GET \
+            '/repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/16709694703/zip' > "$JAR"
           test -s "$JAR"
           printf '%s  %s\n' "$AV_JAR_SHA256" "$JAR" | sha256sum -c -
           unzip -tqq "$JAR"
