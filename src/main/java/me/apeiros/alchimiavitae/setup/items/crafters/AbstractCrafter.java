@@ -76,6 +76,36 @@ abstract class AbstractCrafter<T> extends SlimefunItem {
             @Nonnull T result);
     // }}}
 
+    /**
+     * Settle the entire detached output on the owning server thread immediately
+     * after input debit. The particle/sound task that follows is cosmetic only;
+     * a restart must not erase a craft already paid for and still waiting to
+     * publish its ItemStack.
+     *
+     * <p>This reduces a delayed-output loss window but does not make arbitrary
+     * failed database transactions or power-loss between writes atomic.
+     * The real BlockMenu owns stack admission and returns an exact remainder.
+     */
+    protected final void deliverPreparedOutput(World world, Location anchor, BlockMenu menu, ItemStack result) {
+        if (result == null || result.getType().isAir() || result.getAmount() <= 0) {
+            throw new IllegalArgumentException("Cannot deliver an empty custom-crafter result");
+        }
+
+        ItemStack output = result.clone();
+        // A menu that became locked cannot accept output. Drop the exact owned
+        // result once rather than lose it after the physical inputs were paid.
+        if (menu.locked() || !menu.fits(output, OUT_SLOTS)) {
+            world.dropItemNaturally(anchor.clone().add(0, 0.5, 0), output);
+            return;
+        }
+        ItemStack remainder = menu.pushItem(output, OUT_SLOTS);
+        if (remainder != null && !remainder.getType().isAir() && remainder.getAmount() > 0) {
+            // A callback can consume only part of an otherwise fitting output.
+            // Never discard its exact residual quantity.
+            world.dropItemNaturally(anchor.clone().add(0, 0.5, 0), remainder);
+        }
+    }
+
     // {{{ Our own implemented methods
     /**
      * Add a new recipe

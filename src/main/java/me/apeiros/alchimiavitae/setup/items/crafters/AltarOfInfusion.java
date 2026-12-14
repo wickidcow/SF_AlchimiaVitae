@@ -384,6 +384,11 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
             menu.consumeItem(slot, 1);
         }
 
+        // Publish the detached infused result in the same owner callback as
+        // consumption. Delayed particles must never hold a paid-for result.
+        deliverPreparedOutput(w, l, menu, tool);
+
+        // Schedule cosmetic effects only; there is no pending craft output.
         // Schedule task
         new BukkitRunnable() {
             private int layer = 3;
@@ -422,20 +427,8 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
                     // Decrease layer
                     layer--;
                 } else {
-                    // Cancel before delivering output: a failed visual effect must never rerun completion.
+                    // Visual completion is one-shot; output was already delivered.
                     this.cancel();
-
-                    // Output the item. If an insertion only partially succeeds,
-                    // preserve its exact remainder instead of discarding it.
-                    if (menu.fits(tool, OUT_SLOTS)) {
-                        ItemStack remainder = menu.pushItem(tool, OUT_SLOTS);
-                        if (remainder != null && !remainder.getType().isAir() && remainder.getAmount() > 0) {
-                            w.dropItemNaturally(l.clone().add(0, 0.5, 0), remainder);
-                        }
-                    } else {
-                        // Drop if it doesn't fit, without moving the visual-effects anchor.
-                        w.dropItemNaturally(l.clone().add(0, 0.5, 0), tool);
-                    }
 
                     // Post-craft
                     w.strikeLightningEffect(l.add(0, 0.5, 0));

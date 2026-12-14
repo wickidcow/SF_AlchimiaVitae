@@ -49,11 +49,15 @@ def admission_is_safe(source: str) -> bool:
             return False
         if "for (int slot : IN_SLOTS)" not in finish[:schedule]:
             return False
-        # Partial output insertion must retain its exact remainder.
-        fits = finish.index("menu.fits(tool, OUT_SLOTS)")
-        remainder = finish.index("ItemStack remainder = menu.pushItem(tool, OUT_SLOTS)")
-        drop = finish.index("w.dropItemNaturally(l.clone().add(0, 0.5, 0), remainder)")
-        if not schedule < fits < remainder < drop:
+        # The infused result must settle before cosmetic scheduling,
+        # and the delayed body may never enqueue another copy.
+        publish = finish.index("deliverPreparedOutput(w, l, menu, tool)")
+        if not consume < publish < schedule or finish[schedule:].count("deliverPreparedOutput") != 0:
+            return False
+        shared = (SOURCE.parent / "AbstractCrafter.java").read_text(encoding="utf-8")
+        if ("ItemStack remainder = menu.pushItem(output, OUT_SLOTS)" not in shared
+                or "world.dropItemNaturally(anchor.clone().add(0, 0.5, 0), remainder)" not in shared
+                or "menu.locked() || !menu.fits(output, OUT_SLOTS)" not in shared):
             return False
         infusions = source.split("public boolean has(@Nonnull PersistentDataContainer pdc)", 1)[1].split(
             "public void apply(@Nonnull PersistentDataContainer pdc)", 1
@@ -83,8 +87,7 @@ class InfusionAdmissionTest(unittest.TestCase):
             ("originalSnapshot.equals(ingredient)", "true"),
             ("this.recipes.get(currentRecipe) != infusion", "false"),
             ("menu.consumeItem(slot, 1)", "/* skipped */"),
-            ("ItemStack remainder = menu.pushItem(tool, OUT_SLOTS)", "menu.pushItem(tool, OUT_SLOTS)"),
-            ("w.dropItemNaturally(l.clone().add(0, 0.5, 0), remainder)", "/* discard remainder */"),
+            ("deliverPreparedOutput(w, l, menu, tool)", "/* intentionally skipped payout */"),
             ("pdc.has(infusion.key())", "pdc.has(this.key())"),
             ("infusion != ANY && ", ""),
             ("for (Infusion infusion : values())", "for (Infusion infusion : new Infusion[0])"),

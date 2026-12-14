@@ -187,6 +187,10 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> implements R
         ItemStack result = canonical != null ? canonical.getRecipeOutput() : item.clone();
         result.setAmount(item.getAmount());
 
+        // Settle the paid-for ItemStack before cosmetic scheduler admission.
+        deliverPreparedOutput(w, l, menu, result);
+
+        // Schedule cosmetic effects only; there is no pending craft output.
         // Schedule task
         new BukkitRunnable() {
             private int layer = 4;
@@ -209,18 +213,8 @@ public class DivineAltar extends AbstractCrafter<SlimefunItemStack> implements R
                     // Decrease layer
                     layer--;
                 } else {
-                    // Cancel before delivering output: a failed visual effect must never rerun completion.
+                    // Visual completion is one-shot; output was already delivered.
                     this.cancel();
-
-                    // Output the item
-                    ItemStack newItem = result.clone();
-
-                    if (menu.fits(newItem, OUT_SLOTS)) {
-                        menu.pushItem(newItem, OUT_SLOTS);
-                    } else {
-                        // Drop if it doesn't fit
-                        w.dropItemNaturally(l.add(0, 0.5, 0), newItem);
-                    }
 
                     // Post-craft
                     w.strikeLightningEffect(l.add(0, 0.5, 0));

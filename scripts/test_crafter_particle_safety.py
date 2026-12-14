@@ -23,13 +23,23 @@ class CrafterParticleSafetyTest(unittest.TestCase):
                 for args in particles:
                     self.assertTrue(args.endswith(", Color.WHITE);"), args)
 
-    def test_crafting_task_cancels_before_output(self):
+    def test_output_settles_before_cosmetic_task_and_cannot_deliver_twice(self):
+        shared = (CRAFTERS / "AbstractCrafter.java").read_text(encoding="utf-8")
+        self.assertIn("protected final void deliverPreparedOutput(", shared)
+        self.assertIn("ItemStack remainder = menu.pushItem(output, OUT_SLOTS)", shared)
+        self.assertIn("world.dropItemNaturally(anchor.clone().add(0, 0.5, 0), remainder)", shared)
         for filename in FLASH_COUNTS:
             with self.subTest(crafter=filename):
                 source = (CRAFTERS / filename).read_text(encoding="utf-8")
                 finish = source.split("protected void finish(", 1)[1]
-                self.assertEqual(1, finish.count("this.cancel();"))
-                self.assertLess(finish.index("this.cancel();"), finish.index("// Output the item"))
+                self.assertEqual(1, finish.count("deliverPreparedOutput(w, l, menu,"))
+                settled, timer = finish.split("new BukkitRunnable()", 1)
+                self.assertIn("deliverPreparedOutput(w, l, menu,", settled)
+                self.assertIn("this.cancel();", timer)
+                self.assertNotIn("deliverPreparedOutput", timer)
+                self.assertNotIn("menu.pushItem(", timer)
+                self.assertNotIn("world.dropItemNaturally(", timer)
+                self.assertNotIn("w.dropItemNaturally(", timer)
 
 
 class ReleaseSourceSafetyTest(unittest.TestCase):

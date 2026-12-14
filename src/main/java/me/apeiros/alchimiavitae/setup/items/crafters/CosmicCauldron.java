@@ -51,6 +51,10 @@ public class CosmicCauldron extends AbstractCrafter<SlimefunItemStack> {
     // {{{ Finish crafting
     @Override
     protected void finish(World w, Location l, BlockMenu menu, SlimefunItemStack item) {
+        // Settle the paid-for result immediately; animation must not own it.
+        deliverPreparedOutput(w, l, menu, item);
+
+        // Schedule cosmetic effects only; there is no pending craft output.
         // Schedule task
         new BukkitRunnable() {
             private int layer = 4;
@@ -73,18 +77,8 @@ public class CosmicCauldron extends AbstractCrafter<SlimefunItemStack> {
                     // Decrease layer
                     layer--;
                 } else {
-                    // Cancel before delivering output: a failed visual effect must never rerun completion.
+                    // Visual completion is one-shot; output was already delivered.
                     this.cancel();
-
-                    // Output the item
-                    ItemStack newItem = item.clone();
-
-                    if (menu.fits(newItem, OUT_SLOTS)) {
-                        menu.pushItem(newItem, OUT_SLOTS);
-                    } else {
-                        // Drop if it doesn't fit
-                        w.dropItemNaturally(l.add(0, 0.5, 0), newItem);
-                    }
 
                     // Post-craft
                     w.playSound(l, Sound.ITEM_BOTTLE_FILL, 1, 1);
