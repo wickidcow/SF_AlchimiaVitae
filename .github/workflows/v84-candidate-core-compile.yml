@@ -1,0 +1,80 @@
+name: AV v84 exact-core compatibility (candidate only)
+
+on:
+  push:
+    branches:
+      - workbench/av-v84-crafter-conservation-20261213
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  v84-api:
+    name: Candidate vs verified v84 core JAR
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CORE_COMMIT: 3cb1302d8965ab8142cd633b852faf8c93bfdbee
+      CORE_FULL_STACK_RUN: '49184497403'
+      CORE_FULL_STACK_ARTIFACT: full-stack-core
+      CORE_SHA256: ec48267d9911fbfe3c67f17cb861f9ca3ea03f5befbba5453e89ad01dd781469
+    steps:
+      - name: Checkout exact AlchimiaVitae candidate
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: JDK 25 for Paper 26.3 API with Java 21 output
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Run source-extracted compiled conservation controls
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Reuse previously verified exact-head runtime core, no rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$CORE_FULL_STACK_RUN" --repo wickidcow/Slimefun-Legacy \
+            --name "$CORE_FULL_STACK_ARTIFACT" --dir "$RUNNER_TEMP/exact-v84-core"
+          mapfile -d '' -t jars < <(find "$RUNNER_TEMP/exact-v84-core" -type f -name '*.jar' -print0)
+          test "${#jars[@]}" -eq 1 || { echo 'Expected exactly one exact-head core JAR' >&2; exit 1; }
+          jar_path="${jars[0]}"
+          printf '%s  %s\n' "$CORE_SHA256" "$jar_path" | sha256sum -c -
+          jar tf "$jar_path" | grep -F 'io/github/thebusybiscuit/slimefun4/api/items/SlimefunItem.class' >/dev/null
+          printf 'CORE_JAR=%s\n' "$jar_path" >> "$GITHUB_ENV"
+          printf 'Pinned exact v84 source: %s\nPinned runtime JAR SHA-256: %s\n' "$CORE_COMMIT" "$CORE_SHA256" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install pinned core into candidate-only Maven coordinates
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file \
+            -Dfile="$CORE_JAR" -DgroupId=com.github.wickidcow \
+            -DartifactId=Slimefun-Legacy -Dversion=4.1.84 \
+            -Dpackaging=jar -DgeneratePom=true
+      - name: Compile exact candidate against Paper 26.3 and v84 core
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -Dmaven.test.skip=true \
+            -Dpaper.version=26.3.build.277-stable \
+            -Dslimefun.groupId=com.github.wickidcow \
+            -Dslimefun.artifactId=Slimefun-Legacy \
+            -Dslimefun.version=4.1.84 \
+            clean package --file pom.xml
+          test -s target/SF_AlchimiaVitae1.0.8.jar
+          if jar tf target/SF_AlchimiaVitae1.0.8.jar | grep -q '^io/github/thebusybiscuit/slimefun4/'; then
+            echo 'Core implementation classes were incorrectly bundled into addon.' >&2
+            exit 1
+          fi
+          javap -verbose -classpath target/SF_AlchimiaVitae1.0.8.jar \
+            me.apeiros.alchimiavitae.AlchimiaVitae | grep -F 'major version: 65' >/dev/null
+          sha256sum target/SF_AlchimiaVitae1.0.8.jar >> "$GITHUB_STEP_SUMMARY"
+      - name: Record exact candidate compile evidence without distributing an unqualified release
+        if: always()
+        shell: bash
+        run: |
+          printf 'Candidate commit: %s\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf 'This is compile and controlled Java behavior only; no native Bukkit trade, restart, Folia, or production authorization.\n' >> "$GITHUB_STEP_SUMMARY"
