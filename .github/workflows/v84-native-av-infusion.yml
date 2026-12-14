@@ -20,8 +20,8 @@ jobs:
     env:
       CORE_HEAD: 3cb1302d8965ab8142cd633b852faf8c93bfdbee
       CORE_MODEL_SHA256: b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c
-      AV_SOURCE_HEAD: 9f07938bfce6c8fddaed1857b65ab46f164a2ac4
-      AV_JAR_SHA256: e39dafaf1be47a8e2e06a294be9f1297cae19630c28b0023a225e12476457609
+      AV_SOURCE_HEAD: edc0d55c4a4bb3419f2e7145613d8bce0f6ae1e8
+      AV_JAR_SHA256: 7d6c8d55a0b54b67a7f1655e1baf69c4b7033b80a48a9aef04d055aacdbc84f6
     steps:
       - name: Check out AV native probe source
         uses: actions/checkout@v6
@@ -55,8 +55,12 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/dev/v84-infusion-admission-20261213
           git merge-base --is-ancestor "$AV_SOURCE_HEAD" HEAD
-          cmp -s <(git show "$AV_SOURCE_HEAD:src/main/java/me/apeiros/alchimiavitae/setup/items/crafters/AltarOfInfusion.java") \
-            src/main/java/me/apeiros/alchimiavitae/setup/items/crafters/AltarOfInfusion.java
+          # Every affected class must match the exact SHA used to build the
+          # raw, pinned AV JAR. A later branch change must never be substituted.
+          for CLASS in AbstractCrafter DivineAltar CosmicCauldron AltarOfInfusion; do
+            FILE="src/main/java/me/apeiros/alchimiavitae/setup/items/crafters/$CLASS.java"
+            cmp -s <(git show "$AV_SOURCE_HEAD:$FILE") "$FILE"
+          done
           test "$(git -C .deps/Slimefun-Legacy rev-parse HEAD)" = "$CORE_HEAD"
           git diff --check "$AV_SOURCE_HEAD" HEAD
       - name: Retrieve the exact prior green development JAR as raw bytes
@@ -70,7 +74,7 @@ jobs:
           # The REST download endpoint returns the original pinned JAR bytes.
           JAR=.native/av/SF_AlchimiaVitae1.0.8.jar
           gh api --method GET \
-            '/repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/16709694703/zip' > "$JAR"
+            '/repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/16712317009/zip' > "$JAR"
           test -s "$JAR"
           printf '%s  %s\n' "$AV_JAR_SHA256" "$JAR" | sha256sum -c -
           unzip -tqq "$JAR"
@@ -142,7 +146,7 @@ jobs:
             --version 26.3 --build 273 \
             --sha256 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364 \
             --directory .native/paper-cache --java-home "$JAVA_HOME"
-      - name: Real registered infusion and clean-restart inventory conservation
+      - name: Real registered infusion, immediate payout and post-ack SIGKILL recovery
         shell: bash
         run: |
           set -euo pipefail

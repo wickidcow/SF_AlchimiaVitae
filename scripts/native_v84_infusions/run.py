@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exact-core, two-boot disposable Paper infusion & inventory-conservation gate."""
+"""Exact-core four-boot isolated Paper infusion and post-ack SIGKILL recovery gate."""
 import argparse
 import hashlib
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import time
 import zipfile
 
 FLAT_WORLD_SETTINGS = json.dumps({
@@ -130,7 +131,7 @@ def main():
     evidence["probe_source"] = hashlib.sha256(source.read_bytes()).hexdigest()
     evidence["model_map_sha256"] = EXPECTED_MAP_SHA256
     evidence["phases"] = {}
-    for phase in ("seed", "verify"):
+    for phase in ("seed", "verify", "crash", "recovery"):
         log = root / (phase + ".log")
         results = plugins / "NativeAVInfusionProbe" / ("results-" + phase + ".txt")
         if results.exists():
@@ -139,6 +140,52 @@ def main():
                    "-XX:ActiveProcessorCount=2", "-Dterminal.jline=false", "-Dterminal.ansi=false",
                    "-Dav.native.probe=disposable", "-Dav.native.phase=" + phase,
                    "-jar", "server.jar", "--nogui"]
+        if phase == "crash":
+            # Paper is intentionally killed ONLY after the real registered
+            # machine has produced its detached output and core inventory save
+            # has acknowledged. This does not claim power-loss atomicity before
+            # that acknowledgment or during a multi-slot commit.
+            ready = plugins / "NativeAVInfusionProbe" / "crash-ready.txt"
+            if ready.exists() or ready.is_symlink():
+                raise AssertionError("Refusing stale crash acknowledgment")
+            with log.open("w") as stream:
+                child = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL,
+                                         stdout=stream, stderr=subprocess.STDOUT)
+                try:
+                    deadline = time.monotonic() + args.timeout
+                    while time.monotonic() < deadline:
+                        if ready.is_file():
+                            break
+                        if child.poll() is not None:
+                            raise RuntimeError("Disposable crash server exited before write acknowledgment")
+                        time.sleep(0.025)
+                    if not ready.is_file() or ready.is_symlink():
+                        raise TimeoutError("Never reached acknowledged immediate-output crash boundary")
+                    receipt = ready.read_text()
+                    if (receipt.count("PASS crash: immediate paid-for output") != 1
+                            or "failures: 0" not in receipt
+                            or not (ready.parent / "crash-native.bin").is_file()):
+                        raise AssertionError("Invalid crash receipt")
+                    child.kill()
+                    status = child.wait(timeout=20)
+                    if status == 0:
+                        raise AssertionError("Disposable native crash JVM returned normal success")
+                    evidence["phases"][phase] = receipt
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=20)
+            # Killed processes MUST NOT emit the normal shutdown marker.
+            crash_text = log.read_text(encoding="utf-8", errors="replace")
+            for line in crash_text.splitlines():
+                if any(marker in line for marker in ("[ERROR]", "[SEVERE]", "Exception thrown",
+                        "Watchdog", "Accessing poi chunk off-main", "No key layers in MapLike")):
+                    raise AssertionError("Unexpected native crash-phase server error: " + line[:320])
+            if "Stopping server" in crash_text:
+                raise AssertionError("The crash fixture unexpectedly shut down cleanly")
+            print(receipt, flush=True)
+            continue
+
         execute(command, root, log, args.timeout)
         ensure_log_clean(log, phase)
         if not results.is_file() or results.is_symlink():
@@ -160,7 +207,7 @@ def main():
         evidence["sqlite_integrity"] = "PASS"
     evidence["result"] = "PASS"
     (root / "native-av-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    print("Native exact v84 AV clean-restart probe: PASS", flush=True)
+    print("Native exact v84 AV two clean boots and acknowledged post-SIGKILL recovery: PASS", flush=True)
 
 
 if __name__ == "__main__":

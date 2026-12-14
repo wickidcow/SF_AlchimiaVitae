@@ -47,8 +47,8 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
 
     @Override public void onEnable() {
         if (!"disposable".equals(System.getProperty("av.native.probe"))
-                || !List.of("seed", "verify").contains(System.getProperty("av.native.phase", ""))) {
-            getLogger().severe("Native AV probe requires an explicit disposable two-phase fixture");
+                || !List.of("seed", "verify", "crash", "recovery").contains(System.getProperty("av.native.phase", ""))) {
+            getLogger().severe("Native AV probe requires an explicit disposable four-phase fixture");
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
@@ -62,7 +62,7 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
                     require(Bukkit.isPrimaryThread(), "Paper menu probe must run on its owning server thread");
                     var item = registered();
                     var data = load();
-                    if (phase.equals("seed")) {
+                    if (phase.equals("seed") || phase.equals("crash")) {
                         if (!created) {
                             create(item);
                             created = true;
@@ -72,6 +72,14 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
                         if (!submitted) {
                             seed(data.getBlockMenu(), item);
                             submitted = true;
+                            if (phase.equals("crash")) {
+                                // Source and output were paid and written in the
+                                // same owner callback, not a later visual tick.
+                                require(hasInfusedOutput(data.getBlockMenu()),
+                                        "Crash fixture has no immediate infusion output");
+                                cancel();
+                                prepareCrash(data);
+                            }
                             return;
                         }
                         if (!hasInfusedOutput(data.getBlockMenu())) return;
@@ -97,7 +105,10 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
     }
 
     private Location location() {
-        return new Location(Bukkit.getWorlds().getFirst(), 192, 100, 192);
+        // Both fixture positions are private disposable world locations. The
+        // abrupt-stop test must not reuse the clean-restart machine generation.
+        int z = phase.equals("crash") || phase.equals("recovery") ? 196 : 192;
+        return new Location(Bukkit.getWorlds().getFirst(), 192, 100, z);
     }
 
     private SlimefunBlockData load() {
@@ -240,11 +251,18 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
             require(empty(menu.getItemInSlot(slot)), "Craft failed to consume exactly one item in slot " + slot);
             checks++;
         }
+        // Delayed visual effects may not hold or duplicate the paid-for result.
+        // This assertion MUST be inside the original craft callback, not only
+        // after the later scheduled BukkitRunnable has run.
+        require(hasInfusedOutput(menu),
+                "Paid-for infusion was not delivered before cosmetic animation");
+        checks++;
         // No available recipe remains. A second click may not duplicate the output.
         craft(altar, menu);
         for (int slot : INPUT) require(empty(menu.getItemInSlot(slot)),
                 "Repeated craft fabricated inputs");
         checks += INPUT.length;
+        output(menu);
     }
 
     private boolean hasInfusedOutput(BlockMenu menu) {
@@ -291,10 +309,28 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
         finish("seed");
     }
 
+    private void prepareCrash(SlimefunBlockData data) throws Exception {
+        var directory = getDataFolder().toPath();
+        Files.createDirectories(directory);
+        ItemStack result = output(data.getBlockMenu());
+        // This boundary is BEFORE any delayed cosmetic completion. Persist the
+        // exact physical menu and await the core's acknowledged write fence.
+        Files.write(directory.resolve("crash-native.bin"), result.serializeAsBytes());
+        Slimefun.getDatabaseManager().getBlockDataController()
+                .saveCurrentBlockInventoryAsync(data).get(10, TimeUnit.SECONDS);
+        checks++;
+        Files.writeString(directory.resolve("crash-ready.txt"),
+                "PASS crash: immediate paid-for output and acknowledged persisted inventory\n"
+                        + "assertions: " + checks + "\nfailures: 0\n");
+        // Deliberately NO Bukkit.shutdown here. The driver SIGKILLs only the
+        // disposable process after it sees this acknowledged write receipt.
+    }
+
     private void verify(SlimefunBlockData data) throws Exception {
         var directory = getDataFolder().toPath();
+        String baseline = phase.equals("recovery") ? "crash-native.bin" : "infused-native.bin";
         ItemStack observed = output(data.getBlockMenu());
-        require(Arrays.equals(Files.readAllBytes(directory.resolve("infused-native.bin")),
+        require(Arrays.equals(Files.readAllBytes(directory.resolve(baseline)),
                 observed.serializeAsBytes()), "Restart altered native infused output bytes");
         checks++;
         for (int slot : INPUT) {
@@ -302,7 +338,7 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
                     "Consumed ingredient reappeared on restart in slot " + slot);
             checks++;
         }
-        finish("verify");
+        finish(phase);
     }
 
     private void finish(String name) throws Exception {
