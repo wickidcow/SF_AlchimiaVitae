@@ -12,8 +12,8 @@ permissions:
   contents: write
 
 env:
-  LEGACY_ARTIFACT_VERSION: "1.0.8"
-  OUTPUT_NAME: "SF_AlchimiaVitae1.0.8.jar"
+  LEGACY_ARTIFACT_VERSION: "1.0.9"
+  OUTPUT_NAME: "SF_AlchimiaVitae1.0.9.jar"
   SLIMEFUN_LEGACY_VERSION: "4.1.80"
 
 jobs:
@@ -64,7 +64,7 @@ jobs:
 
       - name: Install Slimefun Legacy into local Maven repo
         run: >-
-          mvn -B install:install-file
+          mvn -B org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file
           -Dfile=legacy-deps/Slimefun-Legacy${SLIMEFUN_LEGACY_VERSION}.jar
           -DgroupId=com.github.wickidcow
           -DartifactId=Slimefun-Legacy
@@ -112,7 +112,7 @@ jobs:
           cp "$SOURCE" "dist/${OUTPUT_NAME}"
           JAR="dist/${OUTPUT_NAME}"
           jar tf "$JAR" | grep -Fq 'plugin.yml'
-          unzip -p "$JAR" plugin.yml | grep -Fq 'version: 1.0.8'
+          unzip -p "$JAR" plugin.yml | grep -Fq 'version: 1.0.9'
           javap -verbose -classpath "$JAR" me.apeiros.alchimiavitae.AlchimiaVitae | grep -Fq 'major version: 65'
           if jar tf "$JAR" | grep -q '^io/github/thebusybiscuit/slimefun4/'; then
             echo 'Slimefun core classes must not be shaded into AlchimiaVitae.' >&2
@@ -167,7 +167,7 @@ jobs:
             echo "Refusing already-existing release tag $TAG." >&2
             exit 1
           fi
-          NOTES="AlchimiaVitae ${LEGACY_ARTIFACT_VERSION}: Divine Altar uses canonical Slimefun item IDs and registered crafting templates, with ID-based recipe matching and guide transmutation displays. Old AV-prefixed alias items are NOT automatically converted. Java 21 JAR; Paper 1.21.11/26.2/26.3 compile gates passed from master $GITHUB_SHA. Back up and stage-test gameplay before production; Paper 26.4/Folia/Leaf runtime not verified."
+          NOTES="AlchimiaVitae ${LEGACY_ARTIFACT_VERSION}: canonical core Slimefun transmutation inputs and outputs retained. Infusion rejects stacked or already-infused tools, clones and checks the input, then delivers paid-for output before delayed visual effects. Exact v84 Paper 26.3 native seed/restart/acknowledged SIGKILL recovery passed; no atomicity guarantee during partial unacknowledged multi-slot writes. Existing AV-prefixed alias items are NOT automatically converted. Java 21; Paper 1.21.11/26.2/26.3 compile gates passed. Back up and test gameplay; Paper 26.4/Folia/Leaf production runtime not verified."
           gh release create "$TAG" "$JAR" --repo "$GITHUB_REPOSITORY"             --target "$GITHUB_SHA" --title "SF_AlchimiaVitae $TAG" --notes "$NOTES"
           mkdir -p "$RUNNER_TEMP/verify-published"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY"             --pattern "$OUTPUT_NAME" --dir "$RUNNER_TEMP/verify-published"
