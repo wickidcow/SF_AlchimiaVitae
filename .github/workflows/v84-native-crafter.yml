@@ -22,6 +22,8 @@ jobs:
       CORE_RUN: '49184497403'
       CORE_SHA256: ec48267d9911fbfe3c67f17cb861f9ca3ea03f5befbba5453e89ad01dd781469
       AV_RUN: '49207324599'
+      AV_ARTIFACT_ID: '16715261182'
+      AV_SHA256: 984c40a3fee7d695cf8eb81381a2ac4f6d52c6fd3a665242670ce02d72880e48
       AV_SOURCE: 2cc315f1c19035d422b677d520cffca2b69c8d11
       PAPER_SHA256: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
       PAPER_URL: https://fill-data.papermc.io/v1/objects/2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364/paper-26.3-273.jar
@@ -44,23 +46,27 @@ jobs:
           test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/runs/$AV_RUN" --jq '.head_sha')" = "$AV_SOURCE" ||
             { echo 'AV archive source changed' >&2; exit 1; }
           test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/runs/$AV_RUN" --jq '.conclusion')" = "success"
-          mkdir -p candidate/core-artifact candidate/av-artifact
+          mkdir -p candidate/core-artifact
           gh run download "$CORE_RUN" --repo wickidcow/Slimefun-Legacy \
             --name full-stack-core --dir candidate/core-artifact
-          gh run download "$AV_RUN" --repo wickidcow/SF_AlchimiaVitae \
-            --name SF_AlchimiaVitae1.0.8.jar --dir candidate/av-artifact
           mapfile -d '' -t core_jars < <(find candidate/core-artifact -type f -name '*.jar' -print0)
-          # upload-artifact archive:false can restore its one raw member with a
-          # different basename; validate content/descriptor, not the filename.
-          mapfile -d '' -t av_files < <(find candidate/av-artifact -type f -print0)
-          if test "${#core_jars[@]}" -ne 1 || test "${#av_files[@]}" -ne 1; then
-            echo 'Missing or ambiguous pinned core/addon artifact member' >&2
-            find candidate/core-artifact candidate/av-artifact -type f -printf '%p (%s bytes)\n' >&2
+          test "${#core_jars[@]}" -eq 1 || {
+            echo 'Expected one exact pinned v84 full-stack core JAR' >&2
             exit 1
-          fi
+          }
           cp "${core_jars[0]}" candidate/core.jar
-          cp "${av_files[0]}" candidate/addon.jar
           printf '%s  candidate/core.jar\n' "$CORE_SHA256" | sha256sum -c -
+          # This source workflow uses upload-artifact archive:false:
+          # the artifact download endpoint returns the *raw JAR* bytes.
+          # gh run download would unpack that JAR and destroy binary identity.
+          test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/$AV_ARTIFACT_ID" --jq '.name')" = 'SF_AlchimiaVitae1.0.8.jar'
+          test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/$AV_ARTIFACT_ID" --jq '.expired')" = false
+          curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/$AV_ARTIFACT_ID/zip" \
+            --output candidate/addon.jar
+          printf '%s  candidate/addon.jar\n' "$AV_SHA256" | sha256sum -c -
           unzip -tqq candidate/addon.jar
           unzip -p candidate/addon.jar plugin.yml | grep -F 'name: AlchimiaVitae' >/dev/null
           unzip -p candidate/addon.jar plugin.yml | grep -F 'version: 1.0.8' >/dev/null
