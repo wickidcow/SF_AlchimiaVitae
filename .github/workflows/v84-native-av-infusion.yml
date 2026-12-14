@@ -68,7 +68,16 @@ jobs:
           mkdir -p .native/av
           gh run download 49196212229 --repo wickidcow/SF_AlchimiaVitae \
             --name SF_AlchimiaVitae1.0.8.jar --dir .native/av
-          JAR=.native/av/SF_AlchimiaVitae1.0.8.jar
+          # Raw upload-artifact v7 may retain the original dist/ prefix.
+          # Select exactly one canonical basename, never an arbitrary JAR.
+          find .native/av -maxdepth 4 -type f -print
+          mapfile -t CANDIDATES < <(find .native/av -maxdepth 4 -type f \
+            -name 'SF_AlchimiaVitae1.0.8.jar' | sort)
+          test "${#CANDIDATES[@]}" = 1 || {
+            echo "Missing or ambiguous canonical AV artifact path" >&2
+            exit 1
+          }
+          JAR="${CANDIDATES[0]}"
           test -s "$JAR"
           printf '%s  %s\n' "$AV_JAR_SHA256" "$JAR" | sha256sum -c -
           unzip -tqq "$JAR"
