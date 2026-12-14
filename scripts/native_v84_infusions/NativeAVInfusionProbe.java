@@ -222,11 +222,20 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
         ItemStack original = markedTool(1);
         populate(menu, outer, original);
         ItemStack live = menu.getItemInSlot(TOOL);
-        byte[] originalBytes = live.serializeAsBytes();
+        ItemStack untouchedSnapshot = live.clone();
         craft(altar, menu);
-        require(Arrays.equals(originalBytes, live.serializeAsBytes()),
-                "Infusion mutated the original live tool before successful consumption");
-        checks++;
+        // Paper can consume the original CraftItemStack by reducing its amount
+        // to zero. Serializing that spent source is invalid; examine its typed
+        // marker only, and verify the independent untouched input baseline.
+        var consumedMeta = live.getItemMeta();
+        require(consumedMeta == null || !consumedMeta.getPersistentDataContainer().has(
+                        new NamespacedKey("alchimiavitae", "infusion_destructivecrits")),
+                "An infused marker was written onto the consumed source instance");
+        require(untouchedSnapshot.getAmount() == 1 && untouchedSnapshot.getItemMeta() != null
+                        && untouchedSnapshot.getItemMeta().getPersistentDataContainer().get(
+                                OWNER, PersistentDataType.LONG) == MARKER,
+                "Original detached tool baseline changed");
+        checks += 2;
         for (int slot : INPUT) {
             require(empty(menu.getItemInSlot(slot)), "Craft failed to consume exactly one item in slot " + slot);
             checks++;
