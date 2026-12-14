@@ -8,10 +8,7 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Collection;
-import java.util.List;
 import java.util.Objects;
-import java.util.stream.Stream;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import org.bukkit.Bukkit;
@@ -22,8 +19,10 @@ import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.Item;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -33,7 +32,7 @@ import org.bukkit.plugin.java.JavaPlugin;
  * Exercises the real registered Divine Altar and real BlockMenu on the owner
  * thread without claiming a persisted machine, player trade or restart.
  */
-public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExecutor {
+public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExecutor, Listener {
     private static final int[] INPUT = {0, 1, 2, 9, 10, 11, 18, 19, 20};
     private static final int[] OUTPUT = {6, 7, 8, 15, 16, 17, 24, 25, 26};
     private static final Material[] COMPRESSED_RECIPE = {
@@ -49,10 +48,16 @@ public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExe
     private ItemStack canonical;
     private Player actor;
     private Method craftMethod;
+    private boolean watchingFallback;
+    private Location fallbackCenter;
+    private int fallbackEvents;
+    private int fallbackQuantity;
+    private boolean invalidFallbackEvent;
 
     @Override
     public void onEnable() {
         Objects.requireNonNull(getCommand("avnativeprobe"), "Missing native probe command").setExecutor(this);
+        Bukkit.getPluginManager().registerEvents(this, this);
         getLogger().info("AV_NATIVE_CRAFTER_ENABLED");
     }
 
@@ -125,6 +130,13 @@ public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExe
 
     private BlockMenu newMenu(int dx) {
         Location location = new Location(world, 6 + dx, 85, 6);
+        // Keep the disposable observation area loaded and supported.
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                world.getBlockAt(location.getBlockX() + x, location.getBlockY() - 1,
+                        location.getBlockZ() + z).setType(Material.STONE, false);
+            }
+        }
         Block block = location.getBlock();
         block.setType(Material.ENCHANTING_TABLE, false);
         return new BlockMenu(preset, block.getLocation());
@@ -200,12 +212,29 @@ public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExe
         }, 150L);
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = false)
+    public void onItemSpawn(ItemSpawnEvent event) {
+        if (!watchingFallback || fallbackCenter == null || canonical == null
+                || event.getEntity().getWorld() != world) return;
+        if (event.getEntity().getLocation().distanceSquared(fallbackCenter) > 25.0D) return;
+        // Capture the actual event at delivery rather than later physics.
+        fallbackEvents++;
+        ItemStack stack = event.getEntity().getItemStack();
+        fallbackQuantity += stack.getAmount();
+        if (!stack.isSimilar(canonical) || event.isCancelled()) invalidFallbackEvent = true;
+    }
+
     private void runFullOutputCase() throws ReflectiveOperationException {
         BlockMenu menu = newMenu(2);
         seedRecipe(menu);
         for (int slot : OUTPUT) {
             menu.replaceExistingItem(slot, new ItemStack(Material.STONE, 64));
         }
+        fallbackCenter = menu.getLocation().clone().add(0.5, 1.0, 0.5);
+        fallbackEvents = 0;
+        fallbackQuantity = 0;
+        invalidFallbackEvent = false;
+        watchingFallback = true;
         craft(menu);
         requireEmptyInputs(menu);
         Bukkit.getScheduler().runTaskLater(this, () -> {
@@ -218,19 +247,21 @@ public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExe
                     added += item.getAmount();
                 }
                 require(added == 9 * 64, "Full-output stock count changed");
-                Location center = menu.getLocation().clone().add(0.5, 1.0, 0.5);
-                Collection<Entity> nearby = world.getNearbyEntities(center, 3.5, 4, 3.5);
-                int dropped = 0;
-                for (Entity entity : nearby) {
-                    if (entity instanceof Item item) {
-                        ItemStack stack = item.getItemStack();
-                        require(stack.isSimilar(canonical), "Full-output dropped a noncanonical item");
-                        dropped += stack.getAmount();
-                    }
-                }
-                require(dropped == 1, "Full-output fallback lost or duplicated the canonical result");
+                require(fallbackEvents == 1,
+                        "Expected exactly one native fallback ItemSpawnEvent, observed " + fallbackEvents);
+                require(fallbackQuantity == 1 && !invalidFallbackEvent,
+                        "Native fallback event did not conserve one canonical Slimefun item");
                 requireEmptyInputs(menu);
-                complete();
+                Bukkit.getScheduler().runTaskLater(this, () -> {
+                    try {
+                        require(fallbackEvents == 1 && fallbackQuantity == 1 && !invalidFallbackEvent,
+                                "Repeated native fallback delivery after cancelled completion");
+                        watchingFallback = false;
+                        complete();
+                    } catch (Throwable failure) {
+                        refuse(failure);
+                    }
+                }, 40L);
             } catch (Throwable failure) {
                 refuse(failure);
             }

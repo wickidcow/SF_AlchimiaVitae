@@ -160,8 +160,17 @@ def main() -> None:
         "online-mode=false\nserver-ip=127.0.0.1\nserver-port=0\n"
         "level-name=av-native-disposable\nlevel-type=minecraft:flat\n"
         "generate-structures=false\nview-distance=2\nsimulation-distance=2\n"
-        "spawn-protection=0\npause-when-empty-seconds=-1\nmax-players=1\n",
+        "spawn-protection=0\npause-when-empty-seconds=-1\nmax-players=1\n"
+        "allow-nether=false\ngenerator-settings="
+        + json.dumps({"biome": "minecraft:plains", "features": False, "lakes": False,
+                      "layers": [{"block": "minecraft:bedrock", "height": 1},
+                                 {"block": "minecraft:dirt", "height": 2},
+                                 {"block": "minecraft:grass_block", "height": 1}]},
+                     separators=(",", ":")) + "\n",
         encoding="utf-8")
+    metrics = root / "plugins/bStats"
+    metrics.mkdir(parents=True, exist_ok=True)
+    (metrics / "config.yml").write_text("enabled: false\n", encoding="utf-8")
     (root / "bukkit.yml").write_text("settings:\n  allow-end: false\n", encoding="utf-8")
 
     boot(root, java, "craft", True)

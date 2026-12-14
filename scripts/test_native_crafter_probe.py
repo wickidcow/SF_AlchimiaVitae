@@ -42,6 +42,9 @@ class NativeCrafterSourceContractTest(unittest.TestCase):
                          probe.CORE_SHA)
         self.assertEqual("2cc315f1c19035d422b677d520cffca2b69c8d11", probe.AV_SOURCE)
         self.assertIn("synthetic_native_loaded_menu_no_persistence", source)
+        self.assertIn("generator-settings=", source)
+        self.assertIn("minecraft:bedrock", source)
+        self.assertIn('"features": False', source)
         self.assertIn('"persistence_qualified": False', source)
         self.assertIn('"production_qualified": False', source)
         self.assertIn('"quickshop_qualified": False', source)
@@ -69,8 +72,12 @@ class NativeCrafterSourceContractTest(unittest.TestCase):
             "Invalid recipe generated output",
             "requireEmptyInputs(menu)",
             "Scheduled completion duplicated output",
+            "@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = false)",
+            "event.getEntity().getItemStack()",
             "Full-output dropped a noncanonical item",
-            "Full-output fallback lost or duplicated the canonical result",
+            "Expected exactly one native fallback ItemSpawnEvent",
+            "Native fallback event did not conserve one canonical Slimefun item",
+            "Repeated native fallback delivery after cancelled completion",
             'AV_NATIVE_CRAFTER_PASS'
         ):
             with self.subTest(fragment=fragment):
