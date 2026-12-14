@@ -1,6 +1,9 @@
 package me.apeiros.alchimiavitae.setup.items.potions;
 
 import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.logging.Level;
 
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -11,9 +14,9 @@ import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 
@@ -45,20 +48,12 @@ public class PotionOfOsmosis extends AbstractListenerPotion {
         e.setCancelled(true);
 
         Player p = e.getPlayer();
-        Collection<PotionEffect> effects = p.getActivePotionEffects();
+        Collection<PotionEffect> effects = List.copyOf(p.getActivePotionEffects());
 
         // Make sure the player has effects
-        if (p.getActivePotionEffects().isEmpty()) {
+        if (effects.isEmpty()) {
             p.sendMessage(AlchimiaUtils.format("<red>There are no effects to absorb!"));
             return;
-        }
-
-        // Consume Potion of Osmosis
-        p.getInventory().removeItem(potion);
-
-        // Remove the player's potion effects
-        for (PotionEffect effect : effects) {
-            p.removePotionEffect(effect.getType());
         }
 
         // Make a new potion
@@ -70,27 +65,69 @@ public class PotionOfOsmosis extends AbstractListenerPotion {
                 AlchimiaUtils.format("<gradient:#6274e7:#8752a3>Potion of Osmosis</gradient>"),
                 "", AlchimiaUtils.itemType("Potion"));
 
-        // {{{ Finish
-        new BukkitRunnable() {
-            private int layer = 2;
 
-            @Override
-            public void run() {
+        // Prepare output first, then consume exactly ONE potion from the hand
+        // that originated this event. Never consume a different matching stack.
+        if (newPotion == null || newPotion.getType().isAir() || newPotion.getAmount() <= 0) {
+            return;
+        }
+        EquipmentSlot hand = e.getHand();
+        if (hand != EquipmentSlot.HAND && hand != EquipmentSlot.OFF_HAND) {
+            return;
+        }
+        ItemStack held = hand == EquipmentSlot.HAND
+                ? p.getInventory().getItemInMainHand()
+                : p.getInventory().getItemInOffHand();
+        if (held == null || held.getType().isAir() || held.getAmount() <= 0 || !this.isSimilar(held)) {
+            return;
+        }
+        ItemStack original = held.clone();
+        ItemStack remainder = original.getAmount() == 1 ? new ItemStack(Material.AIR) : original.clone();
+        if (original.getAmount() > 1) {
+            remainder.setAmount(original.getAmount() - 1);
+        }
+        ItemStack current = hand == EquipmentSlot.HAND
+                ? p.getInventory().getItemInMainHand()
+                : p.getInventory().getItemInOffHand();
+        if (!original.equals(current)) {
+            return;
+        }
+        if (hand == EquipmentSlot.HAND) {
+            p.getInventory().setItemInMainHand(remainder);
+        } else {
+            p.getInventory().setItemInOffHand(remainder);
+        }
+        for (PotionEffect effect : effects) {
+            p.removePotionEffect(effect.getType());
+        }
+        // Deliver NOW on the player owner's consume callback. Partial insert
+        // remainders are exact: dropping the entire result would duplicate it.
+        Map<Integer, ItemStack> leftovers = p.getInventory().addItem(newPotion.clone());
+        for (ItemStack left : leftovers.values()) {
+            if (left != null && !left.getType().isAir() && left.getAmount() > 0) {
+                p.getWorld().dropItemNaturally(p.getLocation(), left);
+            }
+        }
+
+        // {{{ Finish
+        final int[] layer = {2};
+        try {
+            p.getScheduler().runAtFixedRate(AlchimiaVitae.i(), task -> {
                 World w = p.getWorld();
                 Location l = p.getLocation();
 
-                if (layer == 2) {
+                if (layer[0] == 2) {
                     // Effects
                     w.playSound(l, Sound.BLOCK_BREWING_STAND_BREW, 1, 1);
 
                     // Decrease layer
-                    layer--;
-                } else if (layer == 1) {
+                    layer[0]--;
+                } else if (layer[0] == 1) {
                     // Effects
                     w.playSound(l, Sound.BLOCK_BEACON_ACTIVATE, 1, 1);
 
                     // Decrease layer
-                    layer--;
+                    layer[0]--;
                 } else {
                     // Effects
                     w.playSound(l, Sound.ITEM_BOTTLE_FILL_DRAGONBREATH, 1, 1);
@@ -98,17 +135,15 @@ public class PotionOfOsmosis extends AbstractListenerPotion {
                     w.playSound(l, Sound.ITEM_TOTEM_USE, 0.6F, 1);
                     w.spawnParticle(Particle.END_ROD, l, 60, 1, 1, 1);
 
-                    // Add potion to player's inventory
-                    if (!p.getInventory().addItem(newPotion).isEmpty()) {
-                        // Drop it on the ground if no inventory space
-                        w.dropItemNaturally(l, newPotion);
-                    }
-
-                    // Cancel runnable
-                    this.cancel();
+                    // Payout was already settled before visual scheduling.
+                    task.cancel();
                 }
-            }
-        }.runTaskTimer(AlchimiaVitae.i(), 0, 30);
+            }, null, 1L, 30L);
+        } catch (RuntimeException failure) {
+            // Failure to play sounds cannot refund/replay the paid-for potion.
+            AlchimiaVitae.i().getLogger().log(Level.WARNING,
+                    "Skipped visual-only Osmosis effects after delivering the potion", failure);
+        }
         // }}}
     }
     // }}}
