@@ -105,11 +105,33 @@ jobs:
           set -euo pipefail
           python3 .deps/IE2-Native-Helpers/scripts/verify_paired_core.py \
             .native/deps/Slimefun-v84.jar "$CORE_HEAD" "$CORE_MODEL_SHA256"
+          # A fresh checkout need not populate Gradle's Kotlin runtime cache.
+          # These exact two upstream JAR hashes were independently verified from
+          # the completed native IE2/v84 core dependency artifact 16709593228.
           for NAME in kotlin-stdlib kotlin-reflect; do
-            FILE="$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/$NAME/2.3.21" \
-              -type f -name "$NAME-2.3.21.jar" -print -quit)"
-            test -n "$FILE"
-            cp "$FILE" ".native/deps/$NAME-2.3.21.jar"
+            case "$NAME" in
+              kotlin-stdlib)
+                EXPECTED=6f64eac736db9434dd6925b4a518b9d1d17177652320c37916cf9ba3ce7d7d7a ;;
+              kotlin-reflect)
+                EXPECTED=33e37d9dfa86c7a29ab34e975b5f4a1287b458878611051f3485652220c1a2cb ;;
+              *) exit 1 ;;
+            esac
+            TARGET=".native/deps/$NAME-2.3.21.jar"
+            ROOT="$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/$NAME/2.3.21"
+            if [[ -d "$ROOT" ]]; then
+              CACHED="$(find "$ROOT" -type f -name "$NAME-2.3.21.jar" -print -quit)"
+            else
+              CACHED=""
+            fi
+            if [[ -n "$CACHED" ]]; then
+              cp "$CACHED" "$TARGET"
+            else
+              curl --fail --show-error --silent --location --retry 3 \
+                --proto '=https' --proto-redir '=https' \
+                "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/$NAME/2.3.21/$NAME-2.3.21.jar" \
+                --output "$TARGET"
+            fi
+            printf '%s  %s\n' "$EXPECTED" "$TARGET" | sha256sum -c -
           done
           (cd .native/deps && sha256sum *.jar > SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Prepare official checksum-pinned stable Paper 26.3 build 273
