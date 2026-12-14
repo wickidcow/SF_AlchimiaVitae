@@ -1,0 +1,316 @@
+package verification;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
+import me.apeiros.alchimiavitae.setup.items.crafters.AltarOfInfusion;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitRunnable;
+
+/**
+ * Native, disposable Paper fixture. Runs the real registered altar's craft
+ * handler and persisted BlockMenu; no owner world, connected data or live server.
+ * This does not establish hard-crash transaction atomicity or Folia region admission.
+ */
+public final class NativeAVInfusionProbe extends JavaPlugin {
+    private static final String ID = "AV_ALTAR_OF_INFUSION";
+    private static final int TOOL = 10;
+    private static final int[] INPUT = {0, 1, 2, 9, 10, 11, 18, 19, 20};
+    private static final int[] OUTPUT = {6, 7, 8, 15, 16, 17, 24, 25, 26};
+    private static final NamespacedKey OWNER = new NamespacedKey("avnativeprobe", "owner");
+    private static final long MARKER = 827413L;
+    private static final String INFUSION = "DESTRUCTIVE_CRITS";
+
+    private String phase;
+    private boolean created;
+    private boolean submitted;
+    private int checks;
+
+    @Override public void onEnable() {
+        if (!"disposable".equals(System.getProperty("av.native.probe"))
+                || !List.of("seed", "verify").contains(System.getProperty("av.native.phase", ""))) {
+            getLogger().severe("Native AV probe requires an explicit disposable two-phase fixture");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
+        phase = System.getProperty("av.native.phase");
+        new BukkitRunnable() {
+            int tries;
+            @Override public void run() {
+                try {
+                    require(++tries < 360, "Native infusion owner timed out");
+                    if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) return;
+                    require(Bukkit.isPrimaryThread(), "Paper menu probe must run on its owning server thread");
+                    var item = registered();
+                    var data = load();
+                    if (phase.equals("seed")) {
+                        if (!created) {
+                            create(item);
+                            created = true;
+                            return;
+                        }
+                        if (data == null || !data.isDataLoaded() || data.getBlockMenu() == null) return;
+                        if (!submitted) {
+                            seed(data.getBlockMenu(), item);
+                            submitted = true;
+                            return;
+                        }
+                        if (!hasInfusedOutput(data.getBlockMenu())) return;
+                        cancel();
+                        completeSeed(data);
+                    } else {
+                        if (data == null || !data.isDataLoaded() || data.getBlockMenu() == null) return;
+                        cancel();
+                        verify(data);
+                    }
+                } catch (Throwable failure) {
+                    cancel();
+                    fail(failure);
+                }
+            }
+        }.runTaskTimer(this, 40L, 5L);
+    }
+
+    private SlimefunItem registered() {
+        SlimefunItem item = SlimefunItem.getById(ID);
+        require(item instanceof AltarOfInfusion, "Actual registered Altar of Infusion is missing");
+        return item;
+    }
+
+    private Location location() {
+        return new Location(Bukkit.getWorlds().getFirst(), 192, 100, 192);
+    }
+
+    private SlimefunBlockData load() {
+        var pos = location();
+        pos.getChunk().addPluginChunkTicket(this);
+        var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        controller.getChunkData(pos.getChunk());
+        var data = controller.getBlockDataFromCache(pos);
+        if (data != null && !data.isDataLoaded()) controller.loadBlockData(data);
+        return data;
+    }
+
+    private void create(SlimefunItem item) {
+        var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        var pos = location();
+        require(controller.getBlockDataFromCache(pos) == null, "Fixture destination already occupied");
+        pos.getBlock().setType(item.getItem().getType());
+        var data = controller.createBlock(pos, item.getId());
+        if (!data.isDataLoaded()) controller.loadBlockData(data);
+        checks++;
+    }
+
+    /** Private recipe introspection only, without adding or replacing registered items. */
+    private ItemStack[] recipe(AltarOfInfusion altar) throws Exception {
+        Field recipesField = altar.getClass().getSuperclass().getDeclaredField("recipes");
+        recipesField.setAccessible(true);
+        Object recipes = recipesField.get(altar);
+        Field entriesField = recipes.getClass().getDeclaredField("entries");
+        entriesField.setAccessible(true);
+        var entries = (List<?>) entriesField.get(recipes);
+        for (Object entry : entries) {
+            Field output = entry.getClass().getDeclaredField("output");
+            Field ingredients = entry.getClass().getDeclaredField("ingredients");
+            output.setAccessible(true);
+            ingredients.setAccessible(true);
+            if (INFUSION.equals(((Enum<?>) output.get(entry)).name())) {
+                ItemStack[] expected = (ItemStack[]) ingredients.get(entry);
+                require(expected.length == 8, "Infusion recipe must contain exactly eight outer ingredients");
+                ItemStack[] registered = new ItemStack[8];
+                for (int i = 0; i < expected.length; i++) {
+                    ItemStack source = expected[i];
+                    require(source != null && source.getAmount() == 1, "Unexpected empty or stacked recipe ingredient");
+                    if (source instanceof SlimefunItemStack sf) {
+                        SlimefunItem item = SlimefunItem.getById(sf.getItemId());
+                        require(item != null, "Unregistered source ingredient: " + sf.getItemId());
+                        registered[i] = item.getRecipeOutput();
+                        registered[i].setAmount(1);
+                        require(SlimefunItem.getByItem(registered[i]) == item,
+                                "Real registered ingredient ID not preserved");
+                    } else {
+                        registered[i] = source.clone();
+                    }
+                }
+                checks += 8;
+                return registered;
+            }
+        }
+        throw new IllegalStateException("Default destructive-crit infusion recipe was not registered");
+    }
+
+    private void populate(BlockMenu menu, ItemStack[] outer, ItemStack tool) {
+        int idx = 0;
+        for (int slot : INPUT) {
+            menu.replaceExistingItem(slot, slot == TOOL ? tool.clone() : outer[idx++].clone(), false);
+        }
+    }
+
+    private static boolean empty(ItemStack stack) {
+        return stack == null || stack.getType().isAir() || stack.getAmount() <= 0;
+    }
+
+    private void require(boolean condition, String error) {
+        if (!condition) throw new IllegalStateException(error);
+    }
+
+    private Player player() {
+        return (Player) Proxy.newProxyInstance(
+                Player.class.getClassLoader(), new Class<?>[]{Player.class}, (proxy, method, arguments) -> {
+                    if (method.getName().equals("getName")) return "DisposableAVNativeProbe";
+                    if (method.getName().equals("getUniqueId")) return new UUID(0L, 1L);
+                    if (method.getReturnType() == boolean.class) return false;
+                    if (method.getReturnType() == int.class) return 0;
+                    if (method.getReturnType() == long.class) return 0L;
+                    if (method.getReturnType() == float.class) return 0F;
+                    if (method.getReturnType() == double.class) return 0D;
+                    return null;
+                });
+    }
+
+    private void craft(AltarOfInfusion altar, BlockMenu menu) throws Exception {
+        Method handler = AltarOfInfusion.class.getDeclaredMethod(
+                "craft", Block.class, BlockMenu.class, Player.class);
+        handler.setAccessible(true);
+        handler.invoke(altar, location().getBlock(), menu, player());
+    }
+
+    private ItemStack markedTool(int amount) {
+        var stack = new ItemStack(Material.DIAMOND_SWORD, amount);
+        stack.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, MARKER));
+        return stack;
+    }
+
+    private void seed(BlockMenu menu, SlimefunItem item) throws Exception {
+        var altar = (AltarOfInfusion) item;
+        var outer = recipe(altar);
+        var stacked = markedTool(2);
+        populate(menu, outer, stacked);
+        require(menu.getItemInSlot(TOOL).getAmount() == 2,
+                "Fixture could not represent a double-count tool; cannot prove rejection");
+        ItemStack[] before = new ItemStack[9];
+        for (int i = 0; i < INPUT.length; i++) before[i] = menu.getItemInSlot(INPUT[i]).clone();
+        craft(altar, menu);
+        for (int i = 0; i < INPUT.length; i++) {
+            require(before[i].equals(menu.getItemInSlot(INPUT[i])),
+                    "Invalid stacked tool consumed or mutated input slot " + INPUT[i]);
+            checks++;
+        }
+        for (int slot : OUTPUT) require(empty(menu.getItemInSlot(slot)),
+                "Invalid stacked tool produced output");
+        checks += OUTPUT.length;
+
+        ItemStack original = markedTool(1);
+        populate(menu, outer, original);
+        ItemStack live = menu.getItemInSlot(TOOL);
+        byte[] originalBytes = live.serializeAsBytes();
+        craft(altar, menu);
+        require(Arrays.equals(originalBytes, live.serializeAsBytes()),
+                "Infusion mutated the original live tool before successful consumption");
+        checks++;
+        for (int slot : INPUT) {
+            require(empty(menu.getItemInSlot(slot)), "Craft failed to consume exactly one item in slot " + slot);
+            checks++;
+        }
+        // No available recipe remains. A second click may not duplicate the output.
+        craft(altar, menu);
+        for (int slot : INPUT) require(empty(menu.getItemInSlot(slot)),
+                "Repeated craft fabricated inputs");
+        checks += INPUT.length;
+    }
+
+    private boolean hasInfusedOutput(BlockMenu menu) {
+        for (int slot : OUTPUT) {
+            ItemStack output = menu.getItemInSlot(slot);
+            if (output != null && !output.getType().isAir() && output.getItemMeta() != null
+                    && output.getItemMeta().getPersistentDataContainer().has(
+                            new NamespacedKey("alchimiavitae", "infusion_destructivecrits"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ItemStack output(BlockMenu menu) {
+        ItemStack found = null;
+        for (int slot : OUTPUT) {
+            ItemStack item = menu.getItemInSlot(slot);
+            if (!empty(item)) {
+                require(found == null, "Infusion generated multiple output slots");
+                found = item.clone();
+            }
+        }
+        require(found != null, "No infused output was delivered");
+        require(found.getType() == Material.DIAMOND_SWORD && found.getAmount() == 1,
+                "Wrong infused output material or quantity");
+        var meta = found.getItemMeta();
+        require(meta != null && meta.getPersistentDataContainer().get(OWNER, PersistentDataType.LONG) == MARKER,
+                "Infusion lost typed tool-owned PDC value");
+        require(meta.getPersistentDataContainer().has(
+                new NamespacedKey("alchimiavitae", "infusion_destructivecrits")),
+                "Infusion result missing its original typed ability marker");
+        checks += 4;
+        return found;
+    }
+
+    private void completeSeed(SlimefunBlockData data) throws Exception {
+        ItemStack result = output(data.getBlockMenu());
+        var directory = getDataFolder().toPath();
+        Files.createDirectories(directory);
+        Files.write(directory.resolve("infused-native.bin"), result.serializeAsBytes());
+        Slimefun.getDatabaseManager().getBlockDataController()
+                .saveCurrentBlockInventoryAsync(data).get(10, TimeUnit.SECONDS);
+        finish("seed");
+    }
+
+    private void verify(SlimefunBlockData data) throws Exception {
+        var directory = getDataFolder().toPath();
+        ItemStack observed = output(data.getBlockMenu());
+        require(Arrays.equals(Files.readAllBytes(directory.resolve("infused-native.bin")),
+                observed.serializeAsBytes()), "Restart altered native infused output bytes");
+        checks++;
+        for (int slot : INPUT) {
+            require(empty(data.getBlockMenu().getItemInSlot(slot)),
+                    "Consumed ingredient reappeared on restart in slot " + slot);
+            checks++;
+        }
+        finish("verify");
+    }
+
+    private void finish(String name) throws Exception {
+        Files.createDirectories(getDataFolder().toPath());
+        Files.writeString(getDataFolder().toPath().resolve("results-" + name + ".txt"),
+                "PASS " + name + ": native registered AV infusion, stacked-tool refusal, exact ingredient debit, one typed output and safe restart\n"
+                + "assertions: " + checks + "\nfailures: 0\n");
+        Bukkit.shutdown();
+    }
+
+    private void fail(Throwable failure) {
+        getLogger().log(Level.SEVERE, "Native AV infusion fixture failed", failure);
+        try {
+            Files.createDirectories(getDataFolder().toPath());
+            Files.writeString(getDataFolder().toPath().resolve("results-" + phase + ".txt"),
+                    "FAIL " + phase + ": " + failure + "\nassertions: " + checks + "\nfailures: 1\n");
+        } catch (Exception ignored) {}
+        Bukkit.shutdown();
+    }
+}

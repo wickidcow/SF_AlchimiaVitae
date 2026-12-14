@@ -1,0 +1,146 @@
+name: v84 native AlchimiaVitae infusion conservation (isolated)
+on:
+  push:
+    branches:
+      - dev/v84-infusion-admission-20261213
+    paths:
+      - '.github/workflows/v84-native-av-infusion.yml'
+      - 'scripts/native_v84_infusions/**'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: av-v84-infusion-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  paper-native:
+    name: Disposable native Paper 26.3 / exact v84 core
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CORE_HEAD: 3cb1302d8965ab8142cd633b852faf8c93bfdbee
+      CORE_MODEL_SHA256: b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c
+      AV_SOURCE_HEAD: 9f07938bfce6c8fddaed1857b65ab46f164a2ac4
+      AV_JAR_SHA256: e39dafaf1be47a8e2e06a294be9f1297cae19630c28b0023a225e12476457609
+    steps:
+      - name: Check out AV native probe source
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Check out qualified exact v84 core source
+        uses: actions/checkout@v6
+        with:
+          repository: wickidcow/Slimefun-Legacy
+          ref: ${{ env.CORE_HEAD }}
+          path: .deps/Slimefun-Legacy
+          persist-credentials: false
+      - name: Check out pinned Paper-native fixture preparation and provenance helpers
+        uses: actions/checkout@v6
+        with:
+          repository: wickidcow/SF_InfinityExpansion2
+          ref: a4376052e3b00176473b5935f7337d567c54462a
+          path: .deps/IE2-Native-Helpers
+          persist-credentials: false
+      - name: Set up Java 25 (server runtime) and Java 21 bytecode
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: gradle
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Verify AV source is byte-identical to the validated development JAR source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/dev/v84-infusion-admission-20261213
+          git merge-base --is-ancestor "$AV_SOURCE_HEAD" HEAD
+          cmp -s <(git show "$AV_SOURCE_HEAD:src/main/java/me/apeiros/alchimiavitae/setup/items/crafters/AltarOfInfusion.java") \
+            src/main/java/me/apeiros/alchimiavitae/setup/items/crafters/AltarOfInfusion.java
+          test "$(git -C .deps/Slimefun-Legacy rev-parse HEAD)" = "$CORE_HEAD"
+          git diff --check "$AV_SOURCE_HEAD" HEAD
+      - name: Retrieve the exact prior green development JAR (no rebuild or substitution)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p .native/av
+          gh run download 49196212229 --repo wickidcow/SF_AlchimiaVitae \
+            --name SF_AlchimiaVitae1.0.8.jar --dir .native/av
+          JAR=.native/av/SF_AlchimiaVitae1.0.8.jar
+          test -s "$JAR"
+          printf '%s  %s\n' "$AV_JAR_SHA256" "$JAR" | sha256sum -c -
+          unzip -tqq "$JAR"
+          unzip -p "$JAR" plugin.yml | grep -Fq 'version: 1.0.8'
+          if jar tf "$JAR" | grep -q '^io/github/thebusybiscuit/slimefun4/'; then
+            echo 'AV plugin improperly shades core Slimefun classes' >&2
+            exit 1
+          fi
+      - name: Build only the exact v84 core JAR for this isolated native probe
+        shell: bash
+        working-directory: .deps/Slimefun-Legacy
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          test "$SOURCE_COMMIT" = "$CORE_HEAD"
+          python3 scripts/run_gradle_with_repository_retry.py --log build-retry-logs/native-av-core.log -- \
+            ./gradlew clean shadowJar --no-daemon
+          mkdir -p ../../.native/deps
+          mapfile -t CANDIDATES < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' | sort)
+          test "${#CANDIDATES[@]}" = 1 || {
+            printf 'Ambiguous raw core JAR count: %s\\n' "${#CANDIDATES[@]}" >&2
+            exit 1
+          }
+          cp "${CANDIDATES[0]}" ../../.native/deps/Slimefun-v84.jar
+          test -s ../../.native/deps/Slimefun-v84.jar
+      - name: Validate core source, map and Kotlin runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .deps/IE2-Native-Helpers/scripts/verify_paired_core.py \
+            .native/deps/Slimefun-v84.jar "$CORE_HEAD" "$CORE_MODEL_SHA256"
+          for NAME in kotlin-stdlib kotlin-reflect; do
+            FILE="$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/$NAME/2.3.21" \
+              -type f -name "$NAME-2.3.21.jar" -print -quit)"
+            test -n "$FILE"
+            cp "$FILE" ".native/deps/$NAME-2.3.21.jar"
+          done
+          (cd .native/deps && sha256sum *.jar > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Prepare official checksum-pinned stable Paper 26.3 build 273
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .deps/IE2-Native-Helpers/scripts/runtime/release/prepare_paper.py \
+            --version 26.3 --build 273 \
+            --sha256 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364 \
+            --directory .native/paper-cache --java-home "$JAVA_HOME"
+      - name: Real registered infusion and clean-restart inventory conservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/native_v84_infusions/run.py \
+            --runtime .native/server --paper-source .native/paper-cache \
+            --core .native/deps/Slimefun-v84.jar \
+            --av .native/av/SF_AlchimiaVitae1.0.8.jar \
+            --java-home "$JAVA_HOME" \
+            --kotlin-stdlib .native/deps/kotlin-stdlib-2.3.21.jar \
+            --kotlin-reflect .native/deps/kotlin-reflect-2.3.21.jar \
+            --timeout 240
+      - name: Retain native and preflight evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: av-native-exact-v84-paper263
+          if-no-files-found: warn
+          include-hidden-files: true
+          path: |
+            .native/paper-cache/official-build.json
+            .native/paper-cache/bootstrap.log
+            .native/server/*.log
+            .native/server/*.json
+            .native/server/plugins/NativeAVInfusionProbe/results-*.txt
+            .native/deps/SHA256SUMS
