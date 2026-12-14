@@ -307,38 +307,79 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
         }
         // }}}
 
-        // {{{ Infuse
-        infusion.apply(pdc);
-
-        // Add lore
-        List<Component> lore = meta.lore() != null ? new ArrayList<>(meta.lore()) : new ArrayList<>();
-
-        lore.add(Component.empty());
-        lore.add(AlchimiaUtils.legacyComponent(AlchimiaUtils.format("<gray>Infusion:")));
-
-        // Infusion name to lore
-        lore.add(AlchimiaUtils.legacyComponent(AlchimiaUtils.format("<dark_gray>› " + infusion.lore())));
-
-        // Set lore and meta
-        meta.lore(lore);
-        if (!tool.setItemMeta(meta)) {
-            p.sendMessage(AlchimiaUtils.format("<red>Could not apply the infusion safely!"));
-            return;
-        }
-        // }}}
-
+        // Never mutate the original slot before every ingredient is admitted.
+        // finish() prepares a detached output, then commits the physical inputs.
         // Finish crafting
         this.finish(b.getWorld(), b.getLocation().add(0.5, 0.5, 0.5), menu, infusion);
     }
     // }}}
 
     // {{{ Finish crafting
+    /**
+     * Only the returned clone may receive an infusion marker or lore. A menu
+     * getter may hand us a live Inventory ItemStack; mutating it before a
+     * successful consume can leave the original infused or create two outputs.
+     */
+    private static ItemStack prepareInfusedCopy(ItemStack source, Infusion infusion) {
+        if (source == null || source.getType().isAir() || source.getAmount() != 1 || !infusion.canApply(source)) {
+            return null;
+        }
+
+        ItemStack tool = source.clone();
+        ItemMeta meta = tool.getItemMeta();
+        if (meta == null) {
+            return null;
+        }
+        PersistentDataContainer pdc = meta.getPersistentDataContainer();
+        if (Infusion.ANY.has(pdc)) {
+            return null;
+        }
+        infusion.apply(pdc);
+
+        List<Component> lore = meta.lore() != null ? new ArrayList<>(meta.lore()) : new ArrayList<>();
+        lore.add(Component.empty());
+        lore.add(AlchimiaUtils.legacyComponent(AlchimiaUtils.format("<gray>Infusion:")));
+        lore.add(AlchimiaUtils.legacyComponent(AlchimiaUtils.format("<dark_gray>› " + infusion.lore())));
+        meta.lore(lore);
+        return tool.setItemMeta(meta) ? tool : null;
+    }
+
     @Override
     protected void finish(World w, Location l, BlockMenu menu, Infusion infusion) {
-        // Get item
-        ItemStack tool = menu.getItemInSlot(TOOL_SLOT).clone();
+        // Capture the untouched source before preparing a detached copy.
+        ItemStack original = menu.getItemInSlot(TOOL_SLOT);
+        if (original == null || original.getType().isAir() || original.getAmount() != 1) {
+            return;
+        }
+        ItemStack originalSnapshot = original.clone();
+        ItemStack tool = prepareInfusedCopy(originalSnapshot, infusion);
+        if (tool == null) {
+            return;
+        }
 
-        // Consume items
+        // A menu/craft callback may have changed a slot during preparation.
+        // Recheck the exact source and all eight ingredient identities before
+        // consuming anything. This does not claim a durable multi-slot transaction.
+        ItemStack[] currentRecipe = new ItemStack[8];
+        int index = 0;
+        for (int slot : IN_SLOTS) {
+            ItemStack ingredient = menu.getItemInSlot(slot);
+            if (ingredient == null || ingredient.getType().isAir() || ingredient.getAmount() <= 0) {
+                return;
+            }
+            if (slot == TOOL_SLOT) {
+                if (!originalSnapshot.equals(ingredient)) {
+                    return;
+                }
+            } else {
+                currentRecipe[index++] = ingredient;
+            }
+        }
+        if (this.recipes.get(currentRecipe) != infusion) {
+            return;
+        }
+
+        // Existing consumption order and exact quantities are unchanged.
         for (int slot : IN_SLOTS) {
             menu.consumeItem(slot, 1);
         }
@@ -384,12 +425,16 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
                     // Cancel before delivering output: a failed visual effect must never rerun completion.
                     this.cancel();
 
-                    // Output the item
+                    // Output the item. If an insertion only partially succeeds,
+                    // preserve its exact remainder instead of discarding it.
                     if (menu.fits(tool, OUT_SLOTS)) {
-                        menu.pushItem(tool, OUT_SLOTS);
+                        ItemStack remainder = menu.pushItem(tool, OUT_SLOTS);
+                        if (remainder != null && !remainder.getType().isAir() && remainder.getAmount() > 0) {
+                            w.dropItemNaturally(l.clone().add(0, 0.5, 0), remainder);
+                        }
                     } else {
-                        // Drop if it doesn't fit
-                        w.dropItemNaturally(l.add(0, 0.5, 0), tool);
+                        // Drop if it doesn't fit, without moving the visual-effects anchor.
+                        w.dropItemNaturally(l.clone().add(0, 0.5, 0), tool);
                     }
 
                     // Post-craft
