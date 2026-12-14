@@ -1,4 +1,4 @@
-name: v84 native AlchimiaVitae infusion conservation (isolated)
+name: v84 native AlchimiaVitae infusion and canonical materials (isolated)
 on:
   push:
     branches:
@@ -20,8 +20,8 @@ jobs:
     env:
       CORE_HEAD: 3cb1302d8965ab8142cd633b852faf8c93bfdbee
       CORE_MODEL_SHA256: b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c
-      AV_SOURCE_HEAD: edc0d55c4a4bb3419f2e7145613d8bce0f6ae1e8
-      AV_JAR_SHA256: 7d6c8d55a0b54b67a7f1655e1baf69c4b7033b80a48a9aef04d055aacdbc84f6
+      AV_SOURCE_HEAD: cfeb04f3cb97104fc3676b27873850083e01d860
+      AV_JAR_SHA256: 7bce6f3eb4c9641568794f15284b252f0f7f22f61f0cfb2f52d64e8fe44bd5f6
     steps:
       - name: Check out AV native probe source
         uses: actions/checkout@v6
@@ -72,13 +72,13 @@ jobs:
           mkdir -p .native/av
           # gh run download expands the raw Java ZIP as an artifact archive.
           # The REST download endpoint returns the original pinned JAR bytes.
-          JAR=.native/av/SF_AlchimiaVitae1.0.8.jar
+          JAR=.native/av/SF_AlchimiaVitae1.0.9.jar
           gh api --method GET \
-            '/repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/16712317009/zip' > "$JAR"
+            '/repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/16712946932/zip' > "$JAR"
           test -s "$JAR"
           printf '%s  %s\n' "$AV_JAR_SHA256" "$JAR" | sha256sum -c -
           unzip -tqq "$JAR"
-          unzip -p "$JAR" plugin.yml | grep -Fq 'version: 1.0.8'
+          unzip -p "$JAR" plugin.yml | grep -Fq 'version: 1.0.9'
           if jar tf "$JAR" | grep -q '^io/github/thebusybiscuit/slimefun4/'; then
             echo 'AV plugin improperly shades core Slimefun classes' >&2
             exit 1
@@ -153,7 +153,7 @@ jobs:
           python3 scripts/native_v84_infusions/run.py \
             --runtime .native/server --paper-source .native/paper-cache \
             --core .native/deps/Slimefun-v84.jar \
-            --av .native/av/SF_AlchimiaVitae1.0.8.jar \
+            --av .native/av/SF_AlchimiaVitae1.0.9.jar \
             --java-home "$JAVA_HOME" \
             --kotlin-stdlib .native/deps/kotlin-stdlib-2.3.21.jar \
             --kotlin-reflect .native/deps/kotlin-reflect-2.3.21.jar \
@@ -162,7 +162,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: av-native-exact-v84-paper263
+          name: av-native-exact-v84-paper263-v109
           if-no-files-found: warn
           include-hidden-files: true
           path: |

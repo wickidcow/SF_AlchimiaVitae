@@ -9,12 +9,17 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import me.apeiros.alchimiavitae.setup.items.crafters.AltarOfInfusion;
+import me.apeiros.alchimiavitae.setup.items.crafters.DivineAltar;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -43,6 +48,7 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
     private String phase;
     private boolean created;
     private boolean submitted;
+    private boolean canonicalValidated;
     private int checks;
 
     @Override public void onEnable() {
@@ -61,6 +67,10 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
                     if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) return;
                     require(Bukkit.isPrimaryThread(), "Paper menu probe must run on its owning server thread");
                     var item = registered();
+                    if (!canonicalValidated) {
+                        verifyCanonicalTransmutations();
+                        canonicalValidated = true;
+                    }
                     var data = load();
                     if (phase.equals("seed") || phase.equals("crash")) {
                         if (!created) {
@@ -211,6 +221,107 @@ public final class NativeAVInfusionProbe extends JavaPlugin {
         return stack;
     }
 
+    /** Exercise the real registered Divine Altar producer, not an AV-local item alias. */
+    private void verifyCanonicalTransmutations() throws Exception {
+        SlimefunItem registeredAltar = SlimefunItem.getById("AV_DIVINE_ALTAR");
+        require(registeredAltar instanceof DivineAltar, "Registered Divine Altar is missing");
+        DivineAltar altar = (DivineAltar) registeredAltar;
+        require(altar.getDisplayRecipes().size() == 10, "Five canonical Divine Altar guide recipes are missing");
+        Map<String, Integer> expected = Map.of(
+                "REINFORCED_ALLOY_INGOT", 2,
+                "HARDENED_METAL_INGOT", 2,
+                "STEEL_INGOT", 8,
+                "DAMASCUS_STEEL_INGOT", 8,
+                "COMPRESSED_CARBON", 1);
+        Field recipesField = altar.getClass().getSuperclass().getDeclaredField("recipes");
+        recipesField.setAccessible(true);
+        Object recipes = recipesField.get(altar);
+        Field entriesField = recipes.getClass().getDeclaredField("entries");
+        entriesField.setAccessible(true);
+        List<?> entries = (List<?>) entriesField.get(recipes);
+        Method craftHandler = altar.getClass().getSuperclass().getDeclaredMethod(
+                "craft", Block.class, BlockMenu.class, Player.class);
+        craftHandler.setAccessible(true);
+        Location pos = location().clone().add(4, 0, 4);
+        Block block = pos.getBlock();
+        block.setType(altar.getItem().getType());
+        BlockMenuPreset preset = BlockMenuPreset.getPreset(altar.getId());
+        require(preset != null, "Divine Altar has no registered physical menu preset");
+        BlockMenu menu = new BlockMenu(preset, pos);
+        Set<String> seen = new HashSet<>();
+        for (Object entry : entries) {
+            Field outputField = entry.getClass().getDeclaredField("output");
+            Field ingredientsField = entry.getClass().getDeclaredField("ingredients");
+            outputField.setAccessible(true);
+            ingredientsField.setAccessible(true);
+            if (!(outputField.get(entry) instanceof SlimefunItemStack output)) continue;
+            String id = output.getItemId();
+            Integer amount = expected.get(id);
+            if (amount == null) continue;
+            require(seen.add(id), "Duplicate canonical Divine Altar recipe for " + id);
+            require(output.getAmount() == amount, "Wrong registered output count for " + id);
+            require(SlimefunItem.getById("AV_" + id) == null, "AV registered a duplicate core item alias for " + id);
+            SlimefunItem canonical = SlimefunItem.getById(id);
+            require(canonical != null, "No canonical Slimefun registration for " + id);
+            ItemStack[] inputs = (ItemStack[]) ingredientsField.get(entry);
+            require(inputs.length == INPUT.length, "Expected complete 3x3 Divine recipe for " + id);
+            for (int slot : INPUT) menu.replaceExistingItem(slot, null, false);
+            for (int slot : OUTPUT) menu.replaceExistingItem(slot, null, false);
+            for (int i = 0; i < inputs.length; i++) {
+                ItemStack ingredient = inputs[i];
+                if (ingredient == null || ingredient.getType().isAir()) continue;
+                ItemStack real;
+                if (ingredient instanceof SlimefunItemStack sf) {
+                    SlimefunItem registered = SlimefunItem.getById(sf.getItemId());
+                    require(registered != null, "Missing canonical recipe ingredient: " + sf.getItemId());
+                    real = registered.getRecipeOutput();
+                    require(real != null && SlimefunItem.getByItem(real) == registered,
+                            "Ingredient must be the real registered Slimefun item: " + sf.getItemId());
+                    real.setAmount(1);
+                } else {
+                    real = ingredient.clone();
+                }
+                require(real.getAmount() == 1, "Unexpected multiple items in a single Divine input slot");
+                menu.replaceExistingItem(INPUT[i], real, false);
+            }
+            craftHandler.invoke(altar, block, menu, player());
+            ItemStack found = null;
+            for (int slot : OUTPUT) {
+                ItemStack actual = menu.getItemInSlot(slot);
+                if (!empty(actual)) {
+                    require(found == null, "Divine Altar created multiple stacks for " + id);
+                    found = actual.clone();
+                }
+            }
+            require(found != null, "Divine Altar did not craft " + id);
+            ItemStack reference = canonical.getRecipeOutput();
+            require(reference != null && SlimefunItem.getByItem(reference) == canonical,
+                    "Canonical Slimefun producer missing its own registered identity for " + id);
+            require(found.getAmount() == amount && found.isSimilar(reference)
+                    && SlimefunItem.getByItem(found) == canonical,
+                    "Actual Divine output differs from Slimefun guide/give/crafted template for " + id);
+            for (int slot : INPUT) require(empty(menu.getItemInSlot(slot)),
+                    "Divine ingredient reappeared or was not consumed for " + id + " at " + slot);
+            // Clicking the same machine again without ingredients cannot mint
+            // a second copy, replace the first product or update its native bytes.
+            byte[] firstOutput = found.serializeAsBytes();
+            craftHandler.invoke(altar, block, menu, player());
+            int outputStacks = 0;
+            for (int slot : OUTPUT) {
+                ItemStack retained = menu.getItemInSlot(slot);
+                if (!empty(retained)) {
+                    outputStacks++;
+                    require(Arrays.equals(firstOutput, retained.serializeAsBytes()),
+                            "Repeated Divine click changed the canonical output for " + id);
+                }
+            }
+            require(outputStacks == 1, "Repeated Divine click duplicated a canonical product for " + id);
+            checks += INPUT.length + OUTPUT.length + 6;
+        }
+        require(seen.equals(expected.keySet()), "Incomplete canonical Divine Altar recipe/output coverage");
+        checks += 2;
+        getLogger().info("PASS 5 canonical Divine Altar native producers: core item IDs, amounts, metadata, and no duplicate AV aliases");
+    }
     private void seed(BlockMenu menu, SlimefunItem item) throws Exception {
         var altar = (AltarOfInfusion) item;
         var outer = recipe(altar);
