@@ -1,0 +1,167 @@
+name: AV native Paper 26.4 build 67 ALPHA conservation (disposable only)
+
+on:
+  push:
+    branches:
+      - workbench/av-v84-crafter-conservation-20261213
+    paths:
+      - '.github/workflows/v84-native-paper264-alpha.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Exact v84 + AV native Paper 26.4/67 ALPHA
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      CORE_RUN: '49184497403'
+      CORE_SHA256: ec48267d9911fbfe3c67f17cb861f9ca3ea03f5befbba5453e89ad01dd781469
+      AV_RUN: '49207324599'
+      AV_ARTIFACT_ID: '16715261182'
+      AV_SHA256: 984c40a3fee7d695cf8eb81381a2ac4f6d52c6fd3a665242670ce02d72880e48
+      AV_SOURCE: 2cc315f1c19035d422b677d520cffca2b69c8d11
+      PAPER_SHA256: ad51e20a08f65ba808db3a7d22e39c780a6e26c948232262a23ffcd7715e7215
+      PAPER_INDEX_URL: https://fill.papermc.io/v3/projects/paper/versions/26.4/builds
+    steps:
+      - name: Checkout native test source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Java 25 (runtime and Java 21 target)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Fetch immutable exact-source core and AV JAR artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/runs/$AV_RUN" --jq '.head_sha')" = "$AV_SOURCE" ||
+            { echo 'AV archive source changed' >&2; exit 1; }
+          test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/runs/$AV_RUN" --jq '.conclusion')" = "success"
+          mkdir -p candidate/core-artifact
+          gh run download "$CORE_RUN" --repo wickidcow/Slimefun-Legacy \
+            --name full-stack-core --dir candidate/core-artifact
+          mapfile -d '' -t core_jars < <(find candidate/core-artifact -type f -name '*.jar' -print0)
+          test "${#core_jars[@]}" -eq 1 || {
+            echo 'Expected one exact pinned v84 full-stack core JAR' >&2
+            exit 1
+          }
+          cp "${core_jars[0]}" candidate/core.jar
+          printf '%s  candidate/core.jar\n' "$CORE_SHA256" | sha256sum -c -
+          # This source workflow uses upload-artifact archive:false:
+          # the artifact download endpoint returns the *raw JAR* bytes.
+          # gh run download would unpack that JAR and destroy binary identity.
+          test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/$AV_ARTIFACT_ID" --jq '.name')" = 'SF_AlchimiaVitae1.0.8.jar'
+          test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/$AV_ARTIFACT_ID" --jq '.expired')" = false
+          curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/wickidcow/SF_AlchimiaVitae/actions/artifacts/$AV_ARTIFACT_ID/zip" \
+            --output candidate/addon.jar
+          printf '%s  candidate/addon.jar\n' "$AV_SHA256" | sha256sum -c -
+          unzip -tqq candidate/addon.jar
+          unzip -p candidate/addon.jar plugin.yml | grep -F 'name: AlchimiaVitae' >/dev/null
+          unzip -p candidate/addon.jar plugin.yml | grep -F 'version: 1.0.8' >/dev/null
+          sha256sum candidate/addon.jar > candidate/av-sha256.txt
+          printf 'Core exact runtime SHA-256: %s\n' "$CORE_SHA256" >> "$GITHUB_STEP_SUMMARY"
+          cat candidate/av-sha256.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Resolve exact official Paper 26.4 build 67 ALPHA launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
+            "$PAPER_INDEX_URL" --output candidate/paper-builds.json
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import urlparse
+          def unique_object(pairs):
+              result = {}
+              for k,v in pairs:
+                  if k in result:
+                      raise SystemExit('Duplicate metadata field')
+                  result[k] = v
+              return result
+          rows = json.loads(Path('candidate/paper-builds.json').read_bytes(),
+                            object_pairs_hook=unique_object)
+          if not isinstance(rows, list):
+              raise SystemExit('Malformed official Paper build index')
+          match = [r for r in rows if isinstance(r, dict) and
+                   type(r.get('id')) is int and r['id'] == 67]
+          if len(match) != 1:
+              raise SystemExit('Paper 26.4 build 67 is missing or ambiguous')
+          row = match[0]
+          source = row.get('downloads', {}).get('server:default', {})
+          sha = os.environ['PAPER_SHA256']
+          url = source.get('url')
+          parsed = urlparse(url) if isinstance(url, str) else None
+          if (row.get('channel') != 'ALPHA' or
+              source.get('checksums', {}).get('sha256') != sha or
+              source.get('size') != 55685719 or
+              parsed is None or parsed.scheme != 'https' or
+              parsed.hostname not in ('fill-data.papermc.io', 'fill.papermc.io')):
+              raise SystemExit('Official Paper ALPHA pin, size or download origin changed')
+          Path('candidate/paper-url.txt').write_text(url + '\n', encoding='utf-8')
+          Path('candidate/paper-pin.json').write_text(
+              json.dumps({'schema': 1, 'minecraft': '26.4',
+                          'build': 67, 'channel': 'ALPHA',
+                          'sha256': sha, 'size': source['size'],
+                          'scope': 'DISPOSABLE_AV_NATIVE_EXPERIMENTAL_ONLY'},
+                         sort_keys=True) + '\n', encoding='utf-8')
+          PY
+          curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
+            "$(cat candidate/paper-url.txt)" --output candidate/server.jar
+          printf '%s  candidate/server.jar\n' "$PAPER_SHA256" | sha256sum -c -
+          test "$(stat -c%s candidate/server.jar)" = 55685719
+      - name: Verify pinned experimental channel and five-material native runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(python3 -c 'import json;print(json.load(open("candidate/paper-pin.json"))["channel"])')" = ALPHA
+      - name: Run registered AV Divine Altar native conservation and clean restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/native_crafter/run_probe.py \
+            --server-jar candidate/server.jar --server-sha256 "$PAPER_SHA256" \
+            --core candidate/core.jar --addon candidate/addon.jar \
+            --source-commit "$AV_SOURCE" --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/av-native"
+          test -s "$RUNNER_TEMP/av-native/verification.json"
+          jq -e '.status=="PASS" and .persistence_qualified==false and
+                 .production_qualified==false and .quickshop_qualified==false and
+                 .assertions>=252 and
+                 (.native_cases|index("compressed_carbon_1") != null) and
+                 (.native_cases|index("steel_ingot_8") != null) and
+                 (.native_cases|index("damascus_steel_ingot_8") != null) and
+                 (.native_cases|index("hardened_metal_ingot_2") != null) and
+                 (.native_cases|index("reinforced_alloy_ingot_2") != null)' "$RUNNER_TEMP/av-native/verification.json"
+          grep -F 'Starting minecraft server version 26.4' "$RUNNER_TEMP/av-native/console-craft.log" >/dev/null
+          grep -F 'Starting minecraft server version 26.4' "$RUNNER_TEMP/av-native/console-restart.log" >/dev/null
+          jq '{status, core_sha256, addon_sha256, paper_sha256, native_cases,
+               assertions, scope, persistence_qualified, production_qualified}' \
+            "$RUNNER_TEMP/av-native/verification.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve bounded disposable native evidence (no worlds or private player files)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: av-native-core-v84-paper264-alpha
+          path: |
+            candidate/av-sha256.txt
+            candidate/paper-pin.json
+            ${{ runner.temp }}/av-native/bootstrap.log
+            ${{ runner.temp }}/av-native/probe-compile.log
+            ${{ runner.temp }}/av-native/console-craft.log
+            ${{ runner.temp }}/av-native/console-restart.log
+            ${{ runner.temp }}/av-native/verification.json
+            ${{ runner.temp }}/av-native/plugins/AVCrafterNativeProbe/pass.txt
+            ${{ runner.temp }}/av-native/plugins/AVCrafterNativeProbe/fail.txt
+          retention-days: 14
+          if-no-files-found: warn
