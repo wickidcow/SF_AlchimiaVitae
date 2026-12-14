@@ -109,6 +109,7 @@ class NativeCrafterSourceContractTest(unittest.TestCase):
         self.assertIn("additionalCanonicalCases++", java)
         self.assertIn("canonical_outputs=5", runner)
         self.assertIn("canonical_outputs=5", java)
+        self.assertNotIn(r'"\n                + "', java)
 
     def test_plugin_descriptor_only_loads_on_exact_dependency_names(self):
         descriptor = (NATIVE / "plugin.yml").read_text(encoding="utf-8")

@@ -375,7 +375,13 @@ public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExe
     private void complete() {
         String receipt = "status=PASS\nscope=synthetic_native_loaded_menu_no_persistence\n"
                 + "core=4.1.84\naddon=1.0.8\n"
-                + "canonical=COMPRESSED_CARBON\n"\n                + "COMPRESSED_CARBON=1\n"\n                + "canonical_outputs=5\n"\n                + "STEEL_INGOT=8\n"\n                + "DAMASCUS_STEEL_INGOT=8\n"\n                + "HARDENED_METAL_INGOT=2\n"\n                + "REINFORCED_ALLOY_INGOT=2\n"
+                + "canonical=COMPRESSED_CARBON\n"
+                + "COMPRESSED_CARBON=1\n"
+                + "canonical_outputs=5\n"
+                + "STEEL_INGOT=8\n"
+                + "DAMASCUS_STEEL_INGOT=8\n"
+                + "HARDENED_METAL_INGOT=2\n"
+                + "REINFORCED_ALLOY_INGOT=2\n"
                 + "invalid_recipe_consumed=0\nnormal_result=1\nfallback_result=1\n"
                 + "checks=" + assertions + "\n";
         try {
