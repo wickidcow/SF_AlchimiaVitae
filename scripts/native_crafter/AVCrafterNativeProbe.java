@@ -35,12 +35,19 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExecutor, Listener {
     private static final int[] INPUT = {0, 1, 2, 9, 10, 11, 18, 19, 20};
     private static final int[] OUTPUT = {6, 7, 8, 15, 16, 17, 24, 25, 26};
+    /** Five canonical Slimefun transmutations requested for v84 compatibility. */
+    private static final String[] CANONICAL_OUTPUT_IDS = {
+        "COMPRESSED_CARBON", "STEEL_INGOT", "DAMASCUS_STEEL_INGOT",
+        "HARDENED_METAL_INGOT", "REINFORCED_ALLOY_INGOT"
+    };
+    private static final int[] CANONICAL_OUTPUT_AMOUNTS = {1, 8, 8, 2, 2};
     private static final Material[] COMPRESSED_RECIPE = {
         Material.COAL, Material.COOKED_BEEF, Material.COAL,
         Material.OAK_LEAVES, Material.COAL_BLOCK, Material.KELP,
         Material.COAL, Material.ROTTEN_FLESH, Material.COAL
     };
     private int assertions;
+    private int additionalCanonicalCases;
     private boolean started;
     private World world;
     private BlockMenuPreset preset;
@@ -167,11 +174,16 @@ public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExe
     }
 
     private int resultQuantity(BlockMenu menu) {
+        return resultQuantity(menu, canonical);
+    }
+
+    private int resultQuantity(BlockMenu menu, ItemStack exactOutput) {
         int quantity = 0;
         for (int slot : OUTPUT) {
             ItemStack item = menu.getItemInSlot(slot);
             if (item == null || item.getType().isAir()) continue;
-            require(item.isSimilar(canonical), "Wrong result native identity in output slot " + slot);
+            require(item.isSimilar(exactOutput),
+                    "Native result identity, lore, PDC or model differs from registered template in slot " + slot);
             quantity += item.getAmount();
         }
         return quantity;
@@ -201,7 +213,99 @@ public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExe
                 Bukkit.getScheduler().runTaskLater(this, () -> {
                     try {
                         require(resultQuantity(menu) == 1, "Scheduled completion duplicated output");
-                        runFullOutputCase();
+                        runAdditionalCanonicalCase(1);
+                    } catch (Throwable failure) {
+                        refuse(failure);
+                    }
+                }, 40L);
+            } catch (Throwable failure) {
+                refuse(failure);
+            }
+        }, 150L);
+    }
+
+    private ItemStack registeredTemplate(String id) {
+        SlimefunItem registered = SlimefunItem.getById(id);
+        require(registered != null, "Missing expected registered Slimefun material: " + id);
+        ItemStack template = Objects.requireNonNull(registered.getRecipeOutput(),
+                "Registered Slimefun output is missing: " + id).clone();
+        template.setAmount(1);
+        require(!template.getType().isAir(), "Registered Slimefun material is AIR: " + id);
+        return template;
+    }
+
+    private ItemStack[] transmutationRecipe(int index) {
+        require(index > 0 && index < CANONICAL_OUTPUT_IDS.length, "Invalid native recipe index");
+        ItemStack[] recipe = new ItemStack[INPUT.length];
+        // DivineAltar.addDefaultRecipes uses either an iron block, Steel
+        // or Damascus Steel at the top, and the appropriate distinct core
+        // Slimefun item at the bottom. All three center inputs are AV items.
+        recipe[1] = switch (index) {
+            case 1, 2 -> new ItemStack(Material.IRON_BLOCK, 1);
+            case 3 -> registeredTemplate("STEEL_INGOT");
+            case 4 -> registeredTemplate("DAMASCUS_STEEL_INGOT");
+            default -> throw new IllegalArgumentException("Unexpected recipe index");
+        };
+        recipe[3] = registeredTemplate("AV_DARKSTEEL");
+        recipe[4] = registeredTemplate("AV_MYSTERY_METAL");
+        recipe[5] = registeredTemplate("AV_ILLUMIUM");
+        recipe[7] = switch (index) {
+            case 1 -> registeredTemplate("CARBON");
+            case 2 -> registeredTemplate("COMPRESSED_CARBON");
+            case 3 -> registeredTemplate("STEEL_INGOT");
+            case 4 -> registeredTemplate("DAMASCUS_STEEL_INGOT");
+            default -> throw new IllegalArgumentException("Unexpected recipe index");
+        };
+        return recipe;
+    }
+
+    private void runAdditionalCanonicalCase(int index) throws ReflectiveOperationException {
+        if (index == CANONICAL_OUTPUT_IDS.length) {
+            require(additionalCanonicalCases == CANONICAL_OUTPUT_IDS.length - 1,
+                    "All four additional canonical recipes were not verified");
+            runFullOutputCase();
+            return;
+        }
+        BlockMenu menu = newMenu(index * 2 + 2);
+        ItemStack[] recipe = transmutationRecipe(index);
+        for (int i = 0; i < recipe.length; i++) {
+            if (recipe[i] != null) menu.replaceExistingItem(INPUT[i], recipe[i].clone());
+        }
+        // A foreign extra ingredient must not be silently accepted, consumed
+        // or converted into a legitimate registered Slimefun output.
+        ItemStack invalid = new ItemStack(Material.GRANITE, 1);
+        menu.replaceExistingItem(INPUT[0], invalid);
+        craft(menu);
+        for (int i = 0; i < INPUT.length; i++) {
+            ItemStack observed = menu.getItemInSlot(INPUT[i]);
+            if (i == 0) {
+                require(observed != null && observed.isSimilar(invalid) && observed.getAmount() == 1,
+                        "Invalid transmutation consumed an extra ingredient");
+            } else if (recipe[i] == null) {
+                require(observed == null || observed.getType().isAir(),
+                        "Invalid transmutation modified an empty recipe slot");
+            } else {
+                require(observed != null && observed.isSimilar(recipe[i]) && observed.getAmount() == 1,
+                        "Invalid transmutation modified registered input slot " + INPUT[i]);
+            }
+        }
+        ItemStack expected = registeredTemplate(CANONICAL_OUTPUT_IDS[index]);
+        require(resultQuantity(menu, expected) == 0, "Rejected transmutation generated output");
+        menu.replaceExistingItem(INPUT[0], null);
+        craft(menu);
+        requireEmptyInputs(menu);
+        require(resultQuantity(menu, expected) == 0, "Transmutation generated output before completion");
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            try {
+                require(resultQuantity(menu, expected) == CANONICAL_OUTPUT_AMOUNTS[index],
+                        "Incorrect canonical output amount or metadata: " + CANONICAL_OUTPUT_IDS[index]);
+                requireEmptyInputs(menu);
+                Bukkit.getScheduler().runTaskLater(this, () -> {
+                    try {
+                        require(resultQuantity(menu, expected) == CANONICAL_OUTPUT_AMOUNTS[index],
+                                "Delayed callback duplicated canonical output: " + CANONICAL_OUTPUT_IDS[index]);
+                        additionalCanonicalCases++;
+                        runAdditionalCanonicalCase(index + 1);
                     } catch (Throwable failure) {
                         refuse(failure);
                     }
@@ -271,7 +375,7 @@ public final class AVCrafterNativeProbe extends JavaPlugin implements CommandExe
     private void complete() {
         String receipt = "status=PASS\nscope=synthetic_native_loaded_menu_no_persistence\n"
                 + "core=4.1.84\naddon=1.0.8\n"
-                + "canonical=COMPRESSED_CARBON\n"
+                + "canonical=COMPRESSED_CARBON\n"\n                + "COMPRESSED_CARBON=1\n"\n                + "canonical_outputs=5\n"\n                + "STEEL_INGOT=8\n"\n                + "DAMASCUS_STEEL_INGOT=8\n"\n                + "HARDENED_METAL_INGOT=2\n"\n                + "REINFORCED_ALLOY_INGOT=2\n"
                 + "invalid_recipe_consumed=0\nnormal_result=1\nfallback_result=1\n"
                 + "checks=" + assertions + "\n";
         try {

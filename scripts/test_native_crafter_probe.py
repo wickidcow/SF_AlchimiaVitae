@@ -72,9 +72,14 @@ class NativeCrafterSourceContractTest(unittest.TestCase):
             "Invalid recipe generated output",
             "requireEmptyInputs(menu)",
             "Scheduled completion duplicated output",
+            "runAdditionalCanonicalCase(1)",
+            "SlimefunItem.getById(id)",
+            "Incorrect canonical output amount or metadata",
+            "Rejected transmutation generated output",
+            "Delayed callback duplicated canonical output",
             "@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = false)",
             "event.getEntity().getItemStack()",
-            "Full-output dropped a noncanonical item",
+            "if (!stack.isSimilar(canonical) || event.isCancelled()) invalidFallbackEvent = true;",
             "Expected exactly one native fallback ItemSpawnEvent",
             "Native fallback event did not conserve one canonical Slimefun item",
             "Repeated native fallback delivery after cancelled completion",
@@ -82,6 +87,28 @@ class NativeCrafterSourceContractTest(unittest.TestCase):
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, source)
+
+    def test_all_five_registered_transmutation_recipes_and_amounts(self):
+        java = (NATIVE / "AVCrafterNativeProbe.java").read_text(encoding="utf-8")
+        runner = (NATIVE / "run_probe.py").read_text(encoding="utf-8")
+        for id_, amount in (
+            ("COMPRESSED_CARBON", 1), ("STEEL_INGOT", 8),
+            ("DAMASCUS_STEEL_INGOT", 8), ("HARDENED_METAL_INGOT", 2),
+            ("REINFORCED_ALLOY_INGOT", 2),
+        ):
+            with self.subTest(id=id_):
+                self.assertIn('"' + id_ + '"', java)
+                self.assertIn('"' + id_ + '=' + str(amount) + '"', runner)
+                self.assertIn('"' + id_ + '=' + str(amount) + r'\n"', java)
+        for registered_input in (
+            "AV_DARKSTEEL", "AV_MYSTERY_METAL", "AV_ILLUMIUM",
+            "CARBON", "COMPRESSED_CARBON",
+        ):
+            self.assertIn('registeredTemplate("' + registered_input + '")', java)
+        self.assertIn("CANONICAL_OUTPUT_AMOUNTS = {1, 8, 8, 2, 2}", java)
+        self.assertIn("additionalCanonicalCases++", java)
+        self.assertIn("canonical_outputs=5", runner)
+        self.assertIn("canonical_outputs=5", java)
 
     def test_plugin_descriptor_only_loads_on_exact_dependency_names(self):
         descriptor = (NATIVE / "plugin.yml").read_text(encoding="utf-8")

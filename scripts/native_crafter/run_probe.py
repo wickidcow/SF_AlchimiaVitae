@@ -179,7 +179,9 @@ def main() -> None:
     required = {
         "status=PASS", "scope=synthetic_native_loaded_menu_no_persistence",
         "core=4.1.84", "addon=1.0.8", "canonical=COMPRESSED_CARBON",
-        "invalid_recipe_consumed=0", "normal_result=1", "fallback_result=1"
+        "invalid_recipe_consumed=0", "normal_result=1", "fallback_result=1",
+        "canonical_outputs=5", "COMPRESSED_CARBON=1", "STEEL_INGOT=8", "DAMASCUS_STEEL_INGOT=8",
+        "HARDENED_METAL_INGOT=2", "REINFORCED_ALLOY_INGOT=2"
     }
     require(required.issubset(set(proof.splitlines())), "Native plugin receipt missing exact conservation markers")
     require(re.fullmatch(r"checks=[1-9]\d*", proof.splitlines()[-1]) is not None,
@@ -197,7 +199,9 @@ def main() -> None:
         "scope": "registered_divine_altar_synthetic_loaded_blockmenu_two_clean_boots",
         "persistence_qualified": False,
         "quickshop_qualified": False, "production_qualified": False,
-        "native_cases": ["invalid_recipe_no_consume", "one_canonical_output",
+        "native_cases": ["invalid_recipe_no_consume", "compressed_carbon_1",
+                         "steel_ingot_8", "damascus_steel_ingot_8",
+                         "hardened_metal_ingot_2", "reinforced_alloy_ingot_2",
                          "no_second_output", "full_output_fallback", "two_clean_boots"],
         "assertions": int(proof.splitlines()[-1].split("=")[1]),
         "log_sha256": {label: sha256(root / ("console-" + label + ".log"))
