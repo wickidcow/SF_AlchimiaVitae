@@ -51,6 +51,9 @@ class NativeCrafterSourceContractTest(unittest.TestCase):
         self.assertIn("2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364",
                       workflow)
         self.assertIn("sha256sum -c -", workflow)
+        self.assertIn("find candidate/av-artifact -type f -print0", workflow)
+        self.assertIn("unzip -tqq candidate/addon.jar", workflow)
+        self.assertNotIn("find candidate/av-artifact -type f -name '*.jar'", workflow)
         self.assertIn("if: always()", workflow)
 
     def test_actual_java_callbacks_protect_invalid_and_repeat_cases(self):
