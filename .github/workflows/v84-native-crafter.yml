@@ -1,0 +1,100 @@
+name: AV native Divine Altar conservation (disposable only)
+
+on:
+  push:
+    branches:
+      - workbench/av-v84-crafter-conservation-20261213
+    paths:
+      - 'scripts/native_crafter/**'
+      - 'src/main/java/me/apeiros/alchimiavitae/setup/items/crafters/**'
+      - '.github/workflows/v84-native-crafter.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Exact v84 + AV native Paper 26.3/273
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      CORE_RUN: '49184497403'
+      CORE_SHA256: ec48267d9911fbfe3c67f17cb861f9ca3ea03f5befbba5453e89ad01dd781469
+      AV_RUN: '49207324599'
+      AV_SOURCE: 2cc315f1c19035d422b677d520cffca2b69c8d11
+      PAPER_SHA256: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+      PAPER_URL: https://fill-data.papermc.io/v1/objects/2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364/paper-26.3-273.jar
+    steps:
+      - name: Checkout native test source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Java 25 (runtime and Java 21 target)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Fetch immutable exact-source core and AV JAR artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/runs/$AV_RUN" --jq '.head_sha')" = "$AV_SOURCE" ||
+            { echo 'AV archive source changed' >&2; exit 1; }
+          test "$(gh api "repos/wickidcow/SF_AlchimiaVitae/actions/runs/$AV_RUN" --jq '.conclusion')" = "success"
+          mkdir -p candidate/core-artifact candidate/av-artifact
+          gh run download "$CORE_RUN" --repo wickidcow/Slimefun-Legacy \
+            --name full-stack-core --dir candidate/core-artifact
+          gh run download "$AV_RUN" --repo wickidcow/SF_AlchimiaVitae \
+            --name SF_AlchimiaVitae1.0.8.jar --dir candidate/av-artifact
+          mapfile -d '' -t core_jars < <(find candidate/core-artifact -type f -name '*.jar' -print0)
+          mapfile -d '' -t av_jars < <(find candidate/av-artifact -type f -name '*.jar' -print0)
+          test "${#core_jars[@]}" -eq 1 && test "${#av_jars[@]}" -eq 1 ||
+            { echo 'Missing or ambiguous pinned JAR' >&2; exit 1; }
+          cp "${core_jars[0]}" candidate/core.jar
+          cp "${av_jars[0]}" candidate/addon.jar
+          printf '%s  candidate/core.jar\n' "$CORE_SHA256" | sha256sum -c -
+          sha256sum candidate/addon.jar > candidate/av-sha256.txt
+          printf 'Core exact runtime SHA-256: %s\n' "$CORE_SHA256" >> "$GITHUB_STEP_SUMMARY"
+          cat candidate/av-sha256.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Download SHA-pinned official stable Paper 26.3 build 273
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --retry 3 --retry-delay 5 \
+            "$PAPER_URL" --output candidate/server.jar
+          printf '%s  candidate/server.jar\n' "$PAPER_SHA256" | sha256sum -c -
+      - name: Run registered AV Divine Altar native conservation and clean restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/native_crafter/run_probe.py \
+            --server-jar candidate/server.jar --server-sha256 "$PAPER_SHA256" \
+            --core candidate/core.jar --addon candidate/addon.jar \
+            --source-commit "$AV_SOURCE" --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/av-native"
+          test -s "$RUNNER_TEMP/av-native/verification.json"
+          jq -e '.status=="PASS" and .persistence_qualified==false and
+                 .production_qualified==false and .quickshop_qualified==false and
+                 .assertions>30' "$RUNNER_TEMP/av-native/verification.json"
+          jq '{status, core_sha256, addon_sha256, paper_sha256, native_cases,
+               assertions, scope, persistence_qualified, production_qualified}' \
+            "$RUNNER_TEMP/av-native/verification.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve bounded disposable native evidence (no worlds or private player files)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: av-native-core-v84-paper263
+          path: |
+            candidate/av-sha256.txt
+            ${{ runner.temp }}/av-native/bootstrap.log
+            ${{ runner.temp }}/av-native/probe-compile.log
+            ${{ runner.temp }}/av-native/console-craft.log
+            ${{ runner.temp }}/av-native/console-restart.log
+            ${{ runner.temp }}/av-native/verification.json
+            ${{ runner.temp }}/av-native/plugins/AVCrafterNativeProbe/pass.txt
+            ${{ runner.temp }}/av-native/plugins/AVCrafterNativeProbe/fail.txt
+          retention-days: 14
+          if-no-files-found: warn

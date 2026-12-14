@@ -1,0 +1,8 @@
+name: AVCrafterNativeProbe
+version: 1.0.0
+main: me.apeiros.alchimiavitae.probe.AVCrafterNativeProbe
+api-version: '1.21'
+depend: [Slimefun, AlchimiaVitae]
+commands:
+  avnativeprobe:
+    description: Disposable exact-source AlchimiaVitae native crafter test
