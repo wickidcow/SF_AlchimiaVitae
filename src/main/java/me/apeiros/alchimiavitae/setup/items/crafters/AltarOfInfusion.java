@@ -273,7 +273,9 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
         ItemStack tool = menu.getItemInSlot(TOOL_SLOT);
 
         // Make sure there is a tool
-        if (tool == null || tool.getType().isAir()) {
+        // Infusion consumes one tool but creates one infused output. Never capture a
+        // stacked input as a single output, or carry unrelated stack contents forward.
+        if (tool == null || tool.getType().isAir() || tool.getAmount() != 1) {
             p.sendMessage(AlchimiaUtils.format("<red>There is nothing to infuse!"));
             return;
         }
@@ -319,7 +321,10 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
 
         // Set lore and meta
         meta.lore(lore);
-        tool.setItemMeta(meta);
+        if (!tool.setItemMeta(meta)) {
+            p.sendMessage(AlchimiaUtils.format("<red>Could not apply the infusion safely!"));
+            return;
+        }
         // }}}
 
         // Finish crafting
@@ -560,6 +565,16 @@ public class AltarOfInfusion extends AbstractCrafter<Infusion> {
 
         // {{{ Check and apply infusions
         public boolean has(@Nonnull PersistentDataContainer pdc) {
+            if (this == ANY) {
+                // ANY is a query, never an infusion marker. Refuse all registered
+                // infusion keys, even when old plugins stored an unexpected type.
+                for (Infusion infusion : values()) {
+                    if (infusion != ANY && pdc.has(infusion.key())) {
+                        return true;
+                    }
+                }
+                return false;
+            }
             if (this == TOTEM_BATTERY) {
                 if (pdc.has(this.key(), PersistentDataType.INTEGER)) return true;
             } else {
