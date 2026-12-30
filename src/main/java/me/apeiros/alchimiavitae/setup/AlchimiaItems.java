@@ -1,6 +1,6 @@
 package me.apeiros.alchimiavitae.setup;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.bukkit.Color;
@@ -217,7 +217,8 @@ public class AlchimiaItems {
             "&2An altar for brewing advanced potions",
             "", AlchimiaUtils.itemType("Altar"));
 
-    private static final Map<PotionEffectType, int[]> potEffectsMap = new HashMap<>();
+    // PotionMeta serializes this order. Keep new stacks identical across restarts.
+    private static final Map<PotionEffectType, int[]> potEffectsMap = new LinkedHashMap<>();
 
     public static final SlimefunItemStack POTION_OF_OSMOSIS = AlchimiaUtils.makePotion(
             "AV_POTION_OF_OSMOSIS",
